@@ -2,7 +2,7 @@
   "schema_version": 1,
   "slug": "melbourne-2027",
   "published": true,
-  "revision": 1,
+  "revision": 2,
   "artists": [
     {
       "id": "ae0fbe13-fb6f-4074-9f70-c573a58a8e3f",
@@ -10,31 +10,43 @@
     },
     {
       "id": "2e9d8cf7-9087-4e4c-95a8-1dffecf63801",
-      "display_name": "BASSKAT"
+      "display_name": "BASSKAT",
+      "instagram_url": "https://www.instagram.com/bass_kat_/",
+      "soundcloud_url": "https://soundcloud.com/basskatmeow"
     },
     {
       "id": "929a0bae-5734-4e6b-8cf0-ac4f80c3afe2",
-      "display_name": "BINDI"
+      "display_name": "BINDI",
+      "instagram_url": "https://www.instagram.com/bindi__music/",
+      "soundcloud_url": "https://soundcloud.com/user-602854698-917763367"
     },
     {
       "id": "257f4587-8121-4957-bd40-67091e0ab9e1",
-      "display_name": "BUDSON"
+      "display_name": "BUDSON",
+      "instagram_url": "https://www.instagram.com/budsonnnn/",
+      "soundcloud_url": "https://soundcloud.com/bozza-nator200"
     },
     {
       "id": "b52cdbfc-8ac6-4513-99b4-b167b1883651",
-      "display_name": "BUFFY"
+      "display_name": "BUFFY",
+      "instagram_url": "https://www.instagram.com/therarestdj/"
     },
     {
       "id": "6f51a409-d77c-4d08-bef7-52cc65507948",
-      "display_name": "CALL ME JOSH"
+      "display_name": "CALL ME JOSH",
+      "instagram_url": "https://www.instagram.com/callmejosh.flac/",
+      "soundcloud_url": "https://soundcloud.com/theycallmejoshflac"
     },
     {
       "id": "352768ae-72b8-4735-b196-04cf94030e66",
-      "display_name": "CAPSLACH"
+      "display_name": "CAPSLACH",
+      "instagram_url": "https://www.instagram.com/capslach_/"
     },
     {
       "id": "93219988-66ba-4615-a576-55ae45edffee",
-      "display_name": "CYPREX"
+      "display_name": "CYPREX",
+      "instagram_url": "https://www.instagram.com/cyprex.aus/",
+      "soundcloud_url": "https://soundcloud.com/user-153555415-281110409"
     },
     {
       "id": "c7af98c2-3bd9-482d-bf0f-dc0d03b5cdf6",
@@ -42,7 +54,9 @@
     },
     {
       "id": "98dd594c-9115-4682-a8d2-e0c84fbb1a2a",
-      "display_name": "DREER"
+      "display_name": "DREER",
+      "instagram_url": "https://www.instagram.com/dreerstep/",
+      "soundcloud_url": "https://soundcloud.com/dreerstep"
     },
     {
       "id": "f981995a-4095-4aa2-9e48-86d72ff8df4a",
@@ -50,35 +64,49 @@
     },
     {
       "id": "9fb2f9a5-626b-4c53-8c1b-c30c26fe688c",
-      "display_name": "JJRODEO"
+      "display_name": "JJRODEO",
+      "instagram_url": "https://www.instagram.com/jj.rodeo/",
+      "soundcloud_url": "https://soundcloud.com/jjrodeo"
     },
     {
       "id": "d5598abb-f3ef-4a1b-aa7f-3eaa5bcd4f23",
-      "display_name": "JWALKER"
+      "display_name": "JWALKER",
+      "instagram_url": "https://www.instagram.com/jwalker.wav/",
+      "soundcloud_url": "https://soundcloud.com/jwalkerdj98"
     },
     {
       "id": "410eef50-1e72-4df4-bd8a-3df00e543094",
-      "display_name": "KARDIA"
+      "display_name": "KARDIA",
+      "instagram_url": "https://www.instagram.com/kardia.wav/",
+      "soundcloud_url": "https://soundcloud.com/241-500254478"
     },
     {
       "id": "8be449e8-0442-4c22-9e77-a4f4a29176dd",
-      "display_name": "KTRAPS"
+      "display_name": "KTRAPS",
+      "instagram_url": "https://www.instagram.com/ktraps.au/",
+      "soundcloud_url": "https://soundcloud.com/ktraps-au"
     },
     {
       "id": "52ab4575-6e07-4c2a-b8b0-2eeb6dcfb301",
-      "display_name": "MOSHLA BOYS"
+      "display_name": "MOSHLA BOYS",
+      "instagram_url": "https://www.instagram.com/moshlaboys/"
     },
     {
       "id": "d44a6f06-8499-44e6-aed3-1cc7935b3740",
-      "display_name": "NUKED"
+      "display_name": "NUKED",
+      "instagram_url": "https://www.instagram.com/nuked.mlb/"
     },
     {
       "id": "0a57d840-fbdc-48d4-8283-9a1556a1ebce",
-      "display_name": "OPERATOR"
+      "display_name": "OPERATOR",
+      "instagram_url": "https://www.instagram.com/operatorlocated/",
+      "soundcloud_url": "https://soundcloud.com/operatorlocated"
     },
     {
       "id": "bde157a7-59a7-43b6-b606-05c4df2eb1d0",
-      "display_name": "DJ QUALITY TIME"
+      "display_name": "DJ QUALITY TIME",
+      "instagram_url": "https://www.instagram.com/djqualitytime/",
+      "soundcloud_url": "https://soundcloud.com/djqualitytime"
     },
     {
       "id": "d402d29e-1f8d-49b3-a681-d5ca1ccff1a9",
@@ -86,7 +114,8 @@
     },
     {
       "id": "22d34a2c-a08c-420b-86b3-32367c5b0abd",
-      "display_name": "REGNANS"
+      "display_name": "REGNANS",
+      "instagram_url": "https://www.instagram.com/regnans.wav/"
     },
     {
       "id": "3898b73f-3077-45cf-827d-78ac24bf2f95",
@@ -94,15 +123,20 @@
     },
     {
       "id": "46e7beb0-4e8d-46f4-a82a-d70ef6a45565",
-      "display_name": "VISALA"
+      "display_name": "VISALA",
+      "instagram_url": "https://www.instagram.com/visala.mp3/"
     },
     {
       "id": "04e85ea6-7731-42d4-b7d2-c8730d2d0ee6",
-      "display_name": "WHICH HAZEL?"
+      "display_name": "WHICH HAZEL?",
+      "instagram_url": "https://www.instagram.com/hazelwhichhazel/",
+      "soundcloud_url": "https://soundcloud.com/it_haze"
     },
     {
       "id": "4436887d-75da-461f-b673-b4946e9d179c",
-      "display_name": "YASUMI"
+      "display_name": "YASUMI",
+      "instagram_url": "https://www.instagram.com/yasumidubofficial/",
+      "soundcloud_url": "https://soundcloud.com/yasumidub"
     }
   ]
 }

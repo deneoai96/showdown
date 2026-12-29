@@ -28,9 +28,11 @@ Both unset selects the bundled listing. Incomplete configuration or a failed con
 
 ## Melbourne lineup
 
-The [public lineup](https://showdownaus.com/#lineup) and [lineup feed](https://showdownaus.com/lineup.json) come from `data/melbourne-2027.json`. This file contains only names approved for public release. Store no private details or draft assignments in this repository. Run `npm test` and `npm run build` before publishing, then `npm run check:live` after deployment to compare both public origins with the release.
+The [public lineup](https://showdownaus.com/#lineup) and [lineup feed](https://showdownaus.com/lineup.json) come from `data/melbourne-2027.json`. This file contains only names and artist profile links approved for public release. Store no private details or draft assignments in this repository. Run `npm test` and `npm run build` before publishing, then `npm run check:live` after deployment to compare both public origins with the release.
 
 Clients can fetch `/lineup.json` separately from `/event.json`. Require `schema_version` 1, a matching event `slug`, `published` true, a positive integer `revision` and an `artists` array matching the event's contestant count. Each entry has a stable UUID `id` and a `display_name`. Link to a DJ with `https://showdownaus.com/#dj-<id>`. Array order follows the poster. It conveys no set time, round or ranking. If the feed is unavailable, keep the main event information accessible.
+
+From revision 2, artist entries can also include `instagram_url` and `soundcloud_url`. Each is optional. Only publish a direct public artist profile on `https://www.instagram.com/<handle>/` or `https://soundcloud.com/<handle>`. Check linked mixes against the actual uploader. Remove tracking parameters and omit unconfirmed or revoked destinations. Clients should hide missing actions and keep the artist visible. The site uses plain external links without loading third-party widgets.
 
 Keep IDs through spelling or order changes, allocate a new ID to a replacement artist, and increment the revision for each release. Update the poster test alongside an approved lineup change. Republish the site to make corrections effective. The web page stores bookmarks in the visitor's browser only. Saving a DJ has no effect on voting.
 

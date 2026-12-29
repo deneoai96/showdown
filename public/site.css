@@ -299,14 +299,18 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
 #dj-list{display:grid;margin:0;padding:0;list-style:none;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:clamp(30px,3.6vw,78px)}
 .dj{border-top:1px solid #ffffff40;padding:6px 0;min-height:clamp(62px,4.6vw,92px);scroll-margin-block:90px;transition:background .2s,color .2s}
 .dj-name{font:400 clamp(23px,2.1vw,45px)/1.24 var(--display);overflow-wrap:anywhere;flex:1;min-width:0;padding:4px 4px 4px 0}
-.dj button{min-height:44px;min-width:44px;justify-content:center;color:#bbb}
-.dj button:focus-visible{outline-offset:-3px}
+.dj button,.dj-profile{display:flex;align-items:center;min-height:44px;min-width:44px;justify-content:center;color:#bbb}
+.dj button:focus-visible,.dj-profile:focus-visible{outline-offset:-3px}
+.dj-profile{color:var(--paper)}
+.dj-profile.instagram + .share-dj{margin-left:44px}
+#lineup .instagram svg{height:22px;width:22px;stroke-width:2}
+#lineup .soundcloud svg{height:16px;width:28px;stroke-width:1.7}
 #lineup .save-dj svg{width:22px;height:22px}
 #lineup .save-dj[aria-pressed=true] svg{fill:currentColor}
 .dj .save-dj[aria-pressed=true]{color:#fff}
 .dj:target{background:var(--paper);color:var(--night);box-shadow:-10px 0 var(--paper),10px 0 var(--paper)}
-.dj:target button{color:inherit}
-@media(hover:hover){.dj button:hover{color:inherit;background:#8883}#saved-only:hover{border-color:currentColor}}
+.dj:target button,.dj:target .dj-profile{color:inherit}
+@media(hover:hover){.dj button:hover,.dj-profile:hover{color:inherit;background:#8883}#saved-only:hover{border-color:currentColor}}
 #save-note{margin-top:24px;font-size:.875rem}
 #dj-empty{padding:32px 0;border-top:1px solid #fff4;border-bottom:1px solid #fff4}
 #dj-empty button{margin-top:10px;text-decoration:underline;text-underline-offset:5px}
@@ -323,8 +327,15 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
 }
 @media(max-width:1100px){
  #lineup{padding-inline:var(--gap)}
- #dj-list{grid-template-columns:repeat(2,minmax(0,1fr))}
  .lineup-tools{width:45%}
+}
+@media(min-width:1231px) and (max-width:1439px){
+ #lineup{padding-inline:var(--gap)}
+ #dj-list{column-gap:2.5vw}
+ .dj-name{font-size:2vw}
+}
+@media(max-width:1230px){
+ #dj-list{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:800px){
  .lineup-head{display:block;margin-bottom:24px}
@@ -332,10 +343,14 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
  .lineup-head h2{font-size:clamp(56px,14vw,92px);margin:18px 0 14px}
  .dj-name{font-size:clamp(21px,3vw,24px)}
 }
-@media(max-width:690px){
+@media(max-width:740px){
  #lineup{padding-top:50px}
  #dj-list{grid-template-columns:1fr}
  .dj-name{font-size:clamp(22px,6.4vw,30px)}
  .dj-search,#saved-only{padding:0 12px;gap:8px}
  .lineup-tools{gap:8px}
+}
+@media(max-width:370px){
+ .dj-name{font-size:20px}
+ .dj-profile.instagram + .share-dj{margin-left:0}
 }

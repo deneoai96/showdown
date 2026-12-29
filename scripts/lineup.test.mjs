@@ -51,6 +51,44 @@ test('private fields, Stage links and competition assignments cannot enter the p
   assert.throws(()=>validateLineup({...structuredClone(source),assignments:[]},melbourne));
 });
 
+test('artist profiles are optional, independent and preserve the artist ID',()=>{
+  const instagram_url='https://www.instagram.com/dj_example.01/';
+  const soundcloud_url='https://soundcloud.com/example_01-az';
+  for (const links of [{},{instagram_url},{soundcloud_url},{instagram_url,soundcloud_url}]) {
+    const raw=structuredClone(source);
+    const {id,display_name}=raw.artists[0];
+    raw.artists[0]={id,display_name,...links};
+    assert.deepEqual(validateLineup(raw,melbourne).artists[0],raw.artists[0]);
+  }
+});
+
+test('profiles reject unsafe hosts, aliases, duplicate destinations, mixes and tracking links',()=>{
+  for (const [field,invalid] of Object.entries({
+    instagram_url:[
+      'http://www.instagram.com/example/','https://www.instagram.com.example.org/dj/',
+      'https://www.instagram.com@other.example/dj/','https://www.instagram.com/dj/?share=1',
+      'https://www.instagram.com/accounts/','https://www.instagram.com/p/123/',
+      'https://www.instagram.com/../','https://www.instagram.com/a..b/'
+    ],
+    soundcloud_url:[
+      'https://on.soundcloud.com/short','https://soundcloud.com/name/mix',
+      'https://soundcloud.com/name#part','https://soundcloud.com/name?tracking=1',
+      'https://soundcloud.com/name%2Fsecond','https://soundcloud.com/discover',
+      'https://soundcloud.com/name" onclick="bad','//soundcloud.com/name'
+    ]
+  })) {
+    for (const value of [...invalid,null,[],false,'','javascript:alert(1)']) {
+      const raw=structuredClone(source);
+      raw.artists[0][field]=value;
+      assert.throws(()=>validateLineup(raw,melbourne));
+    }
+    const raw=structuredClone(source);
+    const duplicate=field==='instagram_url'?'https://www.instagram.com/test_dj/':'https://soundcloud.com/test_dj';
+    raw.artists[0][field]=raw.artists[1][field]=duplicate;
+    assert.throws(()=>validateLineup(raw,melbourne));
+  }
+});
+
 test('malformed IDs, empty names and duplicate identities fail validation',()=>{
   for(const patch of [
     {id:'artist-01'}, {id:'00000000-0000-1000-8000-000000000001'}, {id:source.artists[1].id},

@@ -4,8 +4,15 @@ function exactKeys(value, keys) {
     Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
 }
 
-// Only a reviewed name release belongs here. Scheduling and private data have
-// separate lifecycles and must never pass through a generic object spread.
+// Accept only canonical public artist profiles. Short links, tracks, query
+// strings, credentials and alternate hosts have no place in the published feed.
+const profiles = {
+  instagram_url: /^https:\/\/www\.instagram\.com\/(?!.*\.\.)([a-z0-9_](?:[a-z0-9_.]{0,28}[a-z0-9_])?)\/$/,
+  soundcloud_url: /^https:\/\/soundcloud\.com\/([a-z0-9_-]{1,50})$/
+};
+const reserved = new Set(['accounts','direct','explore','p','reel','reels','stories','tv',
+  'discover','search','stream','you','upload','settings','charts','messages','pages']);
+
 export function validateLineup(raw, event) {
   if (!exactKeys(raw,['schema_version','slug','published','revision','artists']) ||
       raw.schema_version !== 1 || raw.published !== true || event?.published !== true ||
@@ -13,9 +20,10 @@ export function validateLineup(raw, event) {
       !Array.isArray(raw.artists) || raw.artists.length !== event.contestant_count) {
     throw new Error('Invalid lineup release. Check event, revision, publication and artist count.');
   }
-  const ids=new Set(), names=new Set();
+  const ids=new Set(), names=new Set(), destinations=new Set();
   const artists=raw.artists.map((artist,index)=>{
-    if (!exactKeys(artist,['id','display_name']) || typeof artist.id!=='string' ||
+    const optional=Object.keys(profiles).filter(field=>artist && Object.hasOwn(artist,field));
+    if (!exactKeys(artist,['id','display_name',...optional]) || typeof artist.id!=='string' ||
         !uuid.test(artist.id) || ids.has(artist.id)) {
       throw new Error('Invalid lineup record or duplicate artist ID at row '+(index+1));
     }
@@ -28,7 +36,17 @@ export function validateLineup(raw, event) {
     if (names.has(key)) throw new Error('Duplicate artist name at row '+(index+1));
     ids.add(artist.id);
     names.add(key);
-    return {id:artist.id,display_name:name};
+    const record={id:artist.id,display_name:name};
+    for (const field of optional) {
+      const url=artist[field];
+      const match=typeof url==='string' && profiles[field].exec(url);
+      if (!match || reserved.has(match[1]) || destinations.has(url)) {
+        throw new Error('Invalid or duplicate '+field+' at row '+(index+1));
+      }
+      destinations.add(url);
+      record[field]=url;
+    }
+    return record;
   });
   return {schema_version:1,slug:raw.slug,published:true,revision:raw.revision,artists};
 }

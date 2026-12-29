@@ -51,6 +51,18 @@ const checks=[
    const rows=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>\s*<span class="dj-name">([^<]+)<\/span>/g)];
    const escapeName=name=>name.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
    assert.deepEqual(rows.map(([,id,name])=>[id,name]),source.artists.map(a=>[a.id,escapeName(a.display_name)]));
+   const cards=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>([\s\S]*?)<\/li>/g)];
+   assert.equal(cards.length,source.artists.length);
+   cards.forEach(([,id,content],i)=>{
+     const artist=source.artists[i];
+     assert.equal(id,artist.id);
+     const links=[...content.matchAll(/<a\b[^>]*>/g)].map(([a])=>{
+       assert(a.includes('target="_blank" rel="noopener noreferrer"'));
+       return [a.match(/class="dj-profile (\w+)"/)?.[1],a.match(/href="([^"]+)"/)?.[1]];
+     });
+     const expected=[['instagram',artist.instagram_url],['soundcloud',artist.soundcloud_url]];
+     assert.deepEqual(links,expected.filter(([,url])=>url),artist.display_name+' artist profiles');
+   });
  }]),
  ['Calendar and photography',async()=>{
   assert((await (await check('/showdown.ics')).text()).includes('BEGIN:VEVENT'));
