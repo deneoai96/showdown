@@ -1,12 +1,13 @@
 import {strict as assert} from 'node:assert';
 import {resolveNs} from 'node:dns/promises';
 import {readFile} from 'node:fs/promises';
-import {validate} from './event.mjs';
+import {calendar,melbourne,validate} from './event.mjs';
 import {validateLineup} from './lineup.mjs';
 const origin='https://showdownaus.com';
-const check=async(path,host=origin)=>{
+const hosts=[origin,'https://showdownaus.pages.dev'];
+const check=async(path,host=origin,status=200)=>{
  const res=await fetch(host+path,{signal:AbortSignal.timeout(12000),redirect:'manual'});
- assert.equal(res.status,200,'Unexpected status on '+host+path);
+ assert.equal(res.status,status,'Unexpected status on '+host+path);
  return res;
 };
 function htmlAsset(page,name) {
@@ -14,7 +15,16 @@ function htmlAsset(page,name) {
   assert(asset && /^[a-f0-9]{16}$/.test(asset.split('?v=')[1]),'Missing asset version for '+name);
   return asset;
 }
-const checks=[
+const checks=process.argv.includes('--expect-unavailable') ? hosts.map(host=>['Unavailable listing on '+host,async()=>{
+  const [page,event,lineup]=await Promise.all([
+    check('/',host).then(r=>r.text()),check('/event.json',host).then(r=>r.json()),
+    check('/lineup.json',host).then(r=>r.json()),check('/showdown.ics',host,404)
+  ]);
+  assert.deepEqual(event,{slug:melbourne.slug,published:false});
+  assert.deepEqual(lineup,{...event,schema_version:1,artists:[]});
+  assert(page.includes('Listing unavailable') && page.includes('id="interest-form"'));
+  assert.doesNotMatch(page,/ra[.]co|showdown[.]ics|MusicEvent|instagram[.]com|soundcloud[.]com/);
+}]):[
  ['Cloudflare nameservers',async()=>{
   const servers=await resolveNs('showdownaus.com');
   assert(servers.length>=2 && servers.every(ns=>ns.endsWith('.ns.cloudflare.com')),'Cloudflare delegation pending');
@@ -35,17 +45,27 @@ const checks=[
    assert.equal(response.status,405);
    assert.deepEqual(await response.json(),{ok:false});
  }],
- ['Published event data',async()=>validate(await (await check('/event.json')).json())],
- ...[origin,'https://showdownaus.pages.dev'].map(host=>['Melbourne lineup on '+host,async()=>{
-   const [page,event,feed,source]=await Promise.all([
+ ['Matching event snapshots',async()=>{
+   const [primary,fallback]=await Promise.all(hosts.map(host=>check('/event.json',host).then(r=>r.json())));
+   assert.deepEqual(primary,validate(primary));
+   assert.deepEqual(fallback,primary);
+ }],
+ ...hosts.map(host=>['Melbourne tickets, calendar and lineup on '+host,async()=>{
+   const [page,event,feed,source,ics]=await Promise.all([
      check('/',host).then(r=>r.text()),
      check('/event.json',host).then(r=>r.json()).then(validate),
      check('/lineup.json',host).then(r=>{
        assert(r.headers.get('content-type')?.includes('application/json'));
        return r.json();
      }),
-     readFile(new URL('../data/melbourne-2027.json',import.meta.url),'utf8').then(JSON.parse)
+     readFile(new URL('../data/melbourne-2027.json',import.meta.url),'utf8').then(JSON.parse),
+     check('/showdown.ics',host).then(r=>r.text())
    ]);
+   const tickets=[...page.matchAll(/href="(https:\/\/ra\.co\/[^"]+)"/g)].map(m=>m[1]);
+   assert.deepEqual(tickets,Array(4).fill(event.ticket_url));
+   const stable=body=>body.replace(/^DTSTAMP:\d{8}T\d{6}Z/m,'DTSTAMP');
+   assert.equal(stable(ics),stable(calendar(event)));
+   assert(page.includes('id="listing-notice"') && page.includes('class="profile-key"'));
    assert.deepEqual(validateLineup(feed,event),source);
    assert(page.includes('id="venue"') && page.includes('id="venue-address">'+event.address+'</p>'));
    for(const [id,host] of [['apple-maps','maps.apple.com'],['google-maps','www.google.com'],
@@ -73,8 +93,7 @@ const checks=[
      assert.deepEqual(links,expected.filter(([,url])=>url),artist.display_name+' artist profiles');
    });
  }]),
- ['Calendar and photography',async()=>{
-  assert((await (await check('/showdown.ics')).text()).includes('BEGIN:VEVENT'));
+ ['Photography',async()=>{
   for(const asset of ['yvette-de-wit.jpg','championship.png','showdown-crest.png'])assert((await check('/assets/'+asset)).headers.get('content-type')?.startsWith('image/'));
  }],
  ['Canonical www redirect',async()=>{

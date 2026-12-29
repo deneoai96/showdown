@@ -16,10 +16,29 @@ test('reader only requests published fields of this event',async()=>{
   });
   assert.deepEqual(melbourne,event);
 });
-test('unpublished, missing and ambiguous results stop a configured release',async()=>{
-  for (const rows of [[{...melbourne,published:false}],[],[melbourne,melbourne]])
+test('only an authoritative empty published query produces an unavailable listing',async()=>{
+  const {event}=await getEvent(env,async()=>Response.json([]));
+  assert.equal(event,null);
+  for (const rows of [[{...melbourne,published:false}],null,{},[melbourne,melbourne]])
     await assert.rejects(getEvent(env,async()=>Response.json(rows)));
   await assert.rejects(getEvent(env,async()=>new Response('',{status:403})),/403/);
+  await assert.rejects(getEvent(env,async()=>Response.json([],{status:206})),/206/);
+  await assert.rejects(getEvent(env,async()=>{throw new Error('offline')}),/offline/);
+  await assert.rejects(getEvent({CF_PAGES:'1',CF_PAGES_BRANCH:'main'}),/Production requires/);
+});
+
+test('Melbourne checkout cannot drift to a different Resident Advisor listing',()=>{
+  for (const url of ['https://ra.co/events/123','https://ra.co/events/2581346?x=1','https://ra.co/events/2581346#extra'])
+    assert.throws(()=>validate({...melbourne,ticket_url:url}));
+  assert.equal(validate(melbourne).ticket_url,'https://ra.co/events/2581346');
+});
+
+test('published UTC and offset timestamps must be real dates and include a valid time zone',()=>{
+  for (const starts_at of ['2026-02-30T12:00:00Z','2026-02-29T12:00:00Z','2026-01-01T24:00:00Z',
+    '2027-01-23T06:00:00','2027-01-23T06:00:00+11:77','Jan 23 2027 06:00:00Z'])
+    assert.throws(()=>validate({...melbourne,starts_at}));
+  for (const starts_at of ['2027-01-23T06:00:00Z','2027-01-23T06:00:00.000000+00:00',melbourne.starts_at])
+    assert.equal(Date.parse(validate({...melbourne,starts_at}).starts_at),Date.parse(melbourne.starts_at));
 });
 test('rejects secrets and unrelated projects before issuing a request',async()=>{
   for (const overrides of [{SUPABASE_URL:'https://another.supabase.co'},{SUPABASE_PUBLISHABLE_KEY:'sb_secret_testonly'},{SUPABASE_URL:''},{SUPABASE_PUBLISHABLE_KEY:''}])

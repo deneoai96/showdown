@@ -6,6 +6,7 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const fine = matchMedia('(pointer:fine)');
   const hero = $('#home'), header = $('#header'), menu = $('#menu');
+  if (!hero) return;
   const start = Date.parse(hero.dataset.start), end = Date.parse(hero.dataset.end);
   const digits = all('.units b');
   function tick() {
@@ -25,7 +26,7 @@
     });
   }
   tick();
-  setInterval(()=>{if(!document.hidden)tick()},1000);
+  const countdown=setInterval(()=>{if(!document.hidden)tick()},1000);
   function toggleMenu(open) {
     menu.setAttribute('aria-expanded',String(open));
     menu.setAttribute('aria-label',open?'Close menu':'Open menu');
@@ -89,9 +90,47 @@
   });
   request();
 
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+  // Keep directions during connection failures. Only a matching unpublished
+  // snapshot can retire a previously opened page, including a restored tab.
+  const notice=$('#listing-notice');
+  let checking=false;
+  async function refreshListing() {
+    if (!notice?.hidden || document.hidden || checking || location.protocol==='file:') return;
+    checking=true;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),8000);
+    try {
+      const response=await fetch('/event.json',{cache:'no-store',redirect:'error',signal:controller.signal});
+      if (response.status!==200 || !response.headers.get('content-type')?.includes('application/json')) return;
+      const current=await response.json();
+      if(current?.slug!==$('#lineup').dataset.event || current.published!==false) return;
+      clearInterval(countdown);
+      all('a[href^="https://ra.co/"],.calendar').forEach(link=>link.removeAttribute('href'));
+      all('#header,.skip,main > section:not(#listing-notice):not(#interest),footer').forEach(node=>{node.hidden=true});
+      document.title='SHOWDOWN Melbourne | Listing unavailable';
+      root.classList.remove('enhanced');
+      notice.hidden=false;
+      if (!$('#interest').contains(document.activeElement)) notice.focus();
+    } catch {
+      // A timeout, offline device or unreadable response does not withdraw a listing.
+    } finally {
+      clearTimeout(timeout);
+      checking=false;
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden && notice?.hidden) {tick();refreshListing()}
+  });
+  window.addEventListener('pageshow',refreshListing);
+  window.addEventListener('online',refreshListing);
+  if(location.protocol!=='file:') setInterval(refreshListing,300000);
+})();
 
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
   const form = $('#interest-form');
+  if (!form) return;
   const fields = form.elements;
   const fieldset = form.querySelector('fieldset');
   const submitLabel = form.querySelector('button[type="submit"] span');
@@ -196,6 +235,9 @@
   const normalise = text => text.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu,'');
   const name = item => item.querySelector('.dj-name').textContent;
+  const handles = new Map(items.map(item => [
+    item, item.querySelector('a.instagram')?.pathname.split('/')[1] || ''
+  ]));
   function feedback(text) {
     clearTimeout(timer);
     const message = find('#dj-message');
@@ -205,12 +247,17 @@
   function update() {
     let count=0;
     const query=normalise(search.value);
+    const handleQuery=search.value.trim().toLowerCase();
     for (const item of items) {
       const active=saved.has(item.id);
       const save=item.querySelector('.save-dj');
       save.setAttribute('aria-pressed',String(active));
       save.title=active?'Remove from saved':'Save DJ';
-      item.hidden=(onlySaved && !active) || !normalise(name(item)).includes(query);
+      const handle=handles.get(item);
+      const match=handleQuery.startsWith('@')
+        ? handle.startsWith(handleQuery.slice(1)) && !!handle
+        : normalise(name(item)).includes(query) || normalise(handle).includes(query);
+      item.hidden=(onlySaved && !active) || !match;
       if (!item.hidden) count++;
     }
     filter.setAttribute('aria-pressed',String(onlySaved));

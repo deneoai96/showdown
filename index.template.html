@@ -137,11 +137,12 @@
    <p class="kicker">{{city}} <span aria-hidden="true">/</span> {{contestant_count}} DJs</p>
    <h2 id="lineup-title">The lineup</h2>
    <p class="lineup-note">Listed in poster order. Set times to come.</p>
+   <p class="profile-key">{{profileKey}}</p>
   </div>
   <div class="lineup-tools" hidden>
    <label class="dj-search">
     <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 6 6"/></svg>
-    <input type="search" id="dj-search" placeholder="Find a DJ" aria-label="Find a DJ" aria-controls="dj-list" maxlength="80" autocomplete="off" spellcheck="false">
+    <input type="search" id="dj-search" placeholder="DJ or @handle" aria-label="Find a DJ or Instagram handle" aria-controls="dj-list" maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false">
    </label>
    <button id="saved-only" type="button" aria-controls="dj-list" aria-pressed="false">Saved <span>0</span></button>
   </div>

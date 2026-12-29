@@ -11,5 +11,5 @@ for(const [name,mime] of Object.entries({
   'assets/yvette-de-wit.jpg':'image/jpeg',
   'assets/championship.png':'image/png','assets/icon.png':'image/png',
   'assets/anton.woff2':'font/woff2','showdown.ics':'text/calendar'
-})) html=html.replaceAll('"'+name+'"','"'+await data(name,mime)+'"');
+})) if(html.includes('"'+name+'"')) html=html.replaceAll('"'+name+'"','"'+await data(name,mime)+'"');
 await writeFile('Showdown-Preview.html',html);

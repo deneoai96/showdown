@@ -24,7 +24,15 @@ For the hosted event feed, use the **SHOWDOWN** Supabase project. Inspect the pu
 - `SUPABASE_URL` is the URL of the SHOWDOWN project in the dashboard.
 - `SUPABASE_PUBLISHABLE_KEY` is the project's publishable key. Keep admin credentials and service keys out of this app.
 
-Both unset selects the bundled listing. Incomplete configuration or a failed configured query stops the build. Review the build log for the event source. Redeploy after edits. Unpublishing the database row does not remove a previously built static listing. To withdraw the event immediately, remove the live deployment or publish a replacement.
+Local previews can use the bundled listing with both variables unset. Cloudflare Pages production builds on `main` require both variables. An incomplete configuration, failed query, malformed record or different Resident Advisor event stops the build and leaves the previous deployment in place.
+
+### Withdraw or restore the Melbourne listing
+
+1. After an authorised withdrawal, set the Melbourne row to unpublished and **rebuild and deploy** on Cloudflare Pages. Editing the database alone leaves the existing site online. Check the build log for `No public Melbourne listing`. A successful empty query means the listing is unavailable. It does not establish that the event is cancelled.
+2. Run `npm run check:live -- --expect-unavailable`. Both public origins should withhold ticket links, the calendar and artist data. The separate form for the next competition stays open. If deployment failed, treat the old listing as live until a replacement is verified.
+3. To restore, verify the listing and Resident Advisor event 2581346, republish the row, rebuild and deploy. Run `npm run check:live` to verify both sites before directing guests back.
+
+Clients should check for `{"slug":"melbourne-2027","published":false}` before decoding the full event. Disable checkout, calendar and cached lineup on that response. A failed refresh alone cannot confirm a withdrawal. Open web pages recheck on return, reconnect and every five minutes while visible. Previously downloaded calendars, older deployments and offline copies cannot be recalled.
 
 ## Venue and travel
 
