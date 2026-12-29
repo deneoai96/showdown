@@ -33,6 +33,6 @@ test('overnight event is converted to UTC with Melbourne daylight saving',()=>{
   assert.ok(body.includes('Collingwood VIC 3066'));
 });
 test('ticket origin, valid dates, round counts and calendar safety are enforced',()=>{
- for (const data of [{ticket_url:'https://ra.co.other.test/events/2581346'},{starts_at:'invalid'},{ends_at:melbourne.starts_at},{round_count:0},{round_count:6},{venue:'test\nX:'}])
+ for (const data of [{ticket_url:'https://ra.co.other.test/events/2581346'},{starts_at:'invalid'},{ends_at:melbourne.starts_at},{round_count:0},{round_count:6},{venue:'test\nX:'},{city:'Melbourne\u2014Victoria'}])
    assert.throws(()=>validate({...melbourne,...data}));
 });

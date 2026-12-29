@@ -12,7 +12,7 @@ export function dateText(iso, opts) {
 export function validate(row) {
   const keys = Object.keys(melbourne);
   if(!row || row.slug !== melbourne.slug || row.published !== true ||
-    !['venue','address','city'].every(k=> typeof row[k]==='string' && row[k].trim() && row[k].length<180 && !/[\u0000-\u001f]/.test(row[k])) ||
+    !['venue','address','city'].every(k=> typeof row[k]==='string' && row[k].trim() && row[k].length<180 && !/[\u0000-\u001f\u2014]/.test(row[k])) ||
     !['starts_at','ends_at'].every(k=>typeof row[k]==='string' && /(Z|[+-]\d\d:\d\d)$/.test(row[k])) ||
     !(Date.parse(row.ends_at) > Date.parse(row.starts_at)) ||
     !/^https:\/\/ra\.co\/events\/\d+$/.test(row.ticket_url) ||
@@ -39,6 +39,6 @@ export function calendar(event) {
   const safe = s => s.replace(/[\\,;]/g, v=>'\\'+v);
   return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SHOWDOWN Australia//Championship//EN','BEGIN:VEVENT',
     'UID:'+event.slug+'@showdownaus.com','DTSTAMP:'+utc(Date.now()),'DTSTART:'+utc(event.starts_at),'DTEND:'+utc(event.ends_at),
-    'SUMMARY:SHOWDOWN Championship — '+safe(event.city), 'LOCATION:'+safe(event.venue+', '+event.address),
+    'SUMMARY:SHOWDOWN Championship '+safe(event.city), 'LOCATION:'+safe(event.venue+', '+event.address),
     'URL:'+event.ticket_url,'END:VEVENT','END:VCALENDAR',''].join('\r\n');
 }

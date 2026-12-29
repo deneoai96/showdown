@@ -28,5 +28,5 @@ const checks=[
 ];
 await Promise.all(checks.map(async ([name,fn])=>{
   try{await fn();console.log('PASS '+name)}
-  catch(error){process.exitCode=1;console.error('PENDING '+name+' — '+error.message)}
+  catch(error){process.exitCode=1;console.error('PENDING '+name+' | '+error.message)}
 }));

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {calendar,melbourne} from './event.mjs';
 
 // See the sources and credits in README.md. Review new media before adding it.
 const artwork = {
@@ -24,4 +25,15 @@ test('sharing uses the landscape crest and the photo has a credit',async()=>{
   assert.ok(page.includes('property="og:image" content="https://showdownaus.com/assets/showdown-crest.png"'));
   assert.ok(page.includes('NYrVisodQ2M') && page.includes('Yvette de Wit'));
   assert.doesNotMatch(page,/<marquee\b|class="(?:ticker|belt)"/i);
+});
+test('site copy and shared titles stay free of em dashes',async()=>{
+  const page=await readFile('index.template.html','utf8');
+  const title='SHOWDOWN Championship '+melbourne.city;
+  const preview=page.replaceAll('{{city}}',melbourne.city);
+  assert.ok(preview.includes('property="og:title" content="'+title+'"'));
+  assert.ok(preview.includes('<title>'+title+' | '));
+  assert.ok(calendar(melbourne).includes('SUMMARY:'+title+'\r\n'));
+  for(const path of ['index.template.html','public/site.js','public/site.css','public/manifest.webmanifest','scripts/build.mjs']){
+    assert.doesNotMatch(await readFile(path,'utf8'),/\u2014|&(?:mdash|#0*8212|#x0*2014);|\\u2014/i,path);
+  }
 });
