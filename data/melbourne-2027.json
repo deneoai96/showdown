@@ -2,7 +2,7 @@
   "schema_version": 1,
   "slug": "melbourne-2027",
   "published": true,
-  "revision": 3,
+  "revision": 4,
   "artists": [
     {
       "id": "ae0fbe13-fb6f-4074-9f70-c573a58a8e3f",
@@ -115,7 +115,8 @@
     },
     {
       "id": "d402d29e-1f8d-49b3-a681-d5ca1ccff1a9",
-      "display_name": "REAL FAYK"
+      "display_name": "REAL FAYK",
+      "instagram_url": "https://www.instagram.com/just_keep_wingin_it/"
     },
     {
       "id": "22d34a2c-a08c-420b-86b3-32367c5b0abd",

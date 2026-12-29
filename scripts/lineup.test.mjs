@@ -101,11 +101,11 @@ test('malformed IDs, empty names and duplicate identities fail validation',()=>{
   }
 });
 
-test('the four additional public Instagram links and two linked artist profiles stay paired',()=>{
+test('the five additional public Instagram links and two linked artist profiles stay paired',()=>{
   const lineup=validateLineup(source,melbourne);
   for(const [name,instagram,soundcloud] of [
     ['BASSBREWER','jessjes_','basssbrewer'],['DOS','ca1dz','ca1dz'],
-    ['MEEKS','j.meeks__'],['TAAPE','taape.wav']
+    ['MEEKS','j.meeks__'],['REAL FAYK','just_keep_wingin_it'],['TAAPE','taape.wav']
   ]){
     const artist=lineup.artists.find(a=>a.display_name===name);
     assert.equal(artist.instagram_url,'https://www.instagram.com/'+instagram+'/');
