@@ -12,5 +12,8 @@
     "test": "node --test scripts/*.test.mjs",
     "preview:file": "node scripts/standalone.mjs",
     "check:live": "node scripts/check-live.mjs"
+  },
+  "dependencies": {
+    "aws4fetch": "1.0.20"
   }
 }
