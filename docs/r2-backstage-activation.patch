@@ -1,0 +1,49 @@
+--- a/public/admin/app.js
++++ b/public/admin/app.js
+@@ -126,7 +126,7 @@
+ const profileInputs=a=>Object.entries(fields).map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
+ function profileForm(a,artist=false){
+  return '<div class="editor"><form class="card stack tight" id="profile"><h3>Artist details</h3>'+profileInputs(a)+
+- '<label>Portrait · JPEG, PNG or WebP<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label><p class="muted">We crop the centre to a square. Use only approved photography.</p>'+btn('clearPhoto','Remove portrait')+
++ '<label>Portrait · JPEG, PNG or WebP<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label><p class="muted">We crop the centre to a square. Use only approved photography.</p>'+btn('clearPhoto','Remove portrait')+btn('mediaStudio','Upload mixes &amp; artist media','')+
+  (artist?check('I approve these details and have permission to share the image.','approve',false)+btn('submitArtist','Send for organiser review','main'):
+  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for use','photoOK',a.photoOK)+
+  '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+btn('apply','Apply to draft','main'))+
+@@ -343,6 +343,10 @@
+  switch(key){
+  case 'close':pop.close();return;
+  case 'gate':gate();return;
++ case 'mediaStudio':{
++  const url=review?'/admin/media/#review='+encodeURIComponent(review):'/admin/media/?artist='+encodeURIComponent(current);
++  window.open(url,'_blank','noopener,noreferrer');return;
++ }
+  case 'clearPhoto':
+   picture='';photoId='';changedImage=false;$('#file').value='';
+   if(!review){editing=true;mark();$('[name=photoOK]').checked=false}drawPreview();return;
+--- a/public/_routes.json
++++ b/public/_routes.json
+@@ -1,5 +1,12 @@
+ {
+   "version": 1,
+-  "include": ["/api/interest","/api/backstage","/api/lineup","/api/portrait","/lineup.json"],
++  "include": [
++    "/api/interest",
++    "/api/backstage",
++    "/api/lineup",
++    "/api/portrait",
++    "/lineup.json",
++    "/api/media/*"
++  ],
+   "exclude": []
+ }
+--- a/scripts/interest.test.mjs
++++ b/scripts/interest.test.mjs
+@@ -101,7 +101,7 @@
+ });
+ test('only approved endpoints invoke Pages Functions, and link and consent match',async()=>{
+   const routes=JSON.parse(await readFile('public/_routes.json','utf8'));
+-  assert.deepEqual(routes.include,['/api/interest','/api/backstage','/api/lineup','/api/portrait','/lineup.json']);
++  assert.deepEqual(routes.include,['/api/interest','/api/backstage','/api/lineup','/api/portrait','/lineup.json','/api/media/*']);
+   const html=await readFile('index.template.html','utf8');
+   assert.match(html,/href="#interest"/);
+   assert.match(html,/id="interest-form"[^>]*action="\/api\/interest"/);
