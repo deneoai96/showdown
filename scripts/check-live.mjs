@@ -47,6 +47,15 @@ const checks=[
      readFile(new URL('../data/melbourne-2027.json',import.meta.url),'utf8').then(JSON.parse)
    ]);
    assert.deepEqual(validateLineup(feed,event),source);
+   assert(page.includes('id="venue"') && page.includes('id="venue-address">'+event.address+'</p>'));
+   for(const [id,host] of [['apple-maps','maps.apple.com'],['google-maps','www.google.com'],
+      ['venue-uber','m.uber.com'],['venue-didi','global-rides-passenger.onelink.me']]) {
+     assert(page.includes('id="'+id+'" href="https://'+host+'/'),'Missing venue link '+id);
+   }
+   if (event.venue==='QQQ ST. Park' && event.address==='2 Peel St, Collingwood VIC 3066') {
+     assert(page.includes('class="venue-preview"') && page.includes('data:image/svg+xml;base64,'));
+     assert(page.includes('https://www.openstreetmap.org/copyright'));
+   }
    assert(page.includes('href="#lineup"') && page.includes('id="lineup"'));
    const rows=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>\s*<span class="dj-name">([^<]+)<\/span>/g)];
    const escapeName=name=>name.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll("'",'&#39;');

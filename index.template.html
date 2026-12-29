@@ -65,19 +65,60 @@
  <div class="side reveal">
   <p class="kicker">The event</p>
   <h2>SHOWDOWN<br>{{city}}</h2>
-  <p class="plain">Beatdown brings {{contestant_count}} emerging DJs to {{venue}} for the first SHOWDOWN. Expect drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap.</p>
- </div>
- <div class="logistics reveal">
-  <dl>
-   <div><dt>When</dt><dd>{{date}}<small>{{time}} · Melbourne time</small></dd></div>
-   <div><dt>Where</dt><dd><a class="underline" href="{{map}}" rel="noopener noreferrer" target="_blank">{{venue}}</a><small>{{address}}</small></dd></div>
-   <div><dt>Entry</dt><dd>18+ <small>Tickets via Resident Advisor</small></dd></div>
-  </dl>
-  <div class="tools">
-   <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
-   <a class="calendar" href="showdown.ics" download="SHOWDOWN-Melbourne.ics"><span aria-hidden="true">＋</span> Add to calendar</a>
+  <p class="plain">Beatdown brings {{contestant_count}} emerging DJs to <a href="#venue" class="venue-jump">{{venue}}</a> for the first SHOWDOWN. Expect drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap.</p>
+  <div class="logistics">
+   <dl>
+    <div><dt>When</dt><dd>{{date}}<small>{{time}} · Melbourne time</small></dd></div>
+    <div><dt>Entry</dt><dd>18+ <small>Tickets via Resident Advisor</small></dd></div>
+   </dl>
+   <div class="tools">
+    <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
+    <a class="calendar" href="showdown.ics" download="SHOWDOWN-Melbourne.ics"><span aria-hidden="true">＋</span> Add to calendar</a>
+   </div>
   </div>
  </div>
+ <section id="venue" aria-labelledby="venue-label">
+  <h3 id="venue-label" class="kicker">Venue</h3>
+  <div class="venue-card">
+   {{venueMap}}
+   <div class="venue-body">
+    <div class="venue-details">
+     {{pinIcon}}
+     <div>
+      <strong>{{venue}}</strong>
+      <p id="venue-address">{{address}}</p>
+      <p class="venue-hint">Get directions or open a ride app.</p>
+     </div>
+    </div>
+    <fieldset id="travel" hidden>
+     <legend>Travel by</legend>
+     <div class="travel-options">
+      <label><input type="radio" name="travel" value="driving" data-flag="d"><span>{{carIcon}}Drive</span></label>
+      <label><input type="radio" name="travel" value="transit" data-flag="r" checked><span>{{trainIcon}}Transit</span></label>
+      <label><input type="radio" name="travel" value="walking" data-flag="w"><span>{{walkIcon}}Walk</span></label>
+     </div>
+    </fieldset>
+    <a class="venue-btn primary" id="apple-maps" href="{{apple}}" target="_blank" rel="noopener noreferrer">{{pinIcon}}Open Apple Maps</a>
+    <div class="venue-pair">
+     <a class="venue-btn" id="google-maps" href="{{google}}" target="_blank" rel="noopener noreferrer">{{mapIcon}}Google Maps</a>
+     <button class="venue-btn" id="copy-address" type="button" hidden>{{copyIcon}}<span>Copy address</span></button>
+    </div>
+    <p class="ride-label">Rideshare</p>
+    <div class="venue-pair">
+     <a class="venue-btn" id="venue-uber" href="{{uber}}" target="_blank" rel="noopener noreferrer"{{uberCopy}}>{{carIcon}}Uber</a>
+     <a class="venue-btn" id="venue-didi" href="{{didi}}" rel="noopener noreferrer" data-copy-first>{{carIcon}}DiDi</a>
+    </div>
+    <p class="venue-hint" id="ride-hint" hidden>{{rideHint}}</p>
+    <noscript><p class="venue-hint">Copy the venue address above before opening a ride app.</p></noscript>
+    <p class="sr" id="address-status" role="status"></p>
+    <div id="manual-address" hidden>
+     <label for="address-value">Select and copy the address manually.</label>
+     <input id="address-value" readonly value="{{address}}">
+     <a id="continue-ride" hidden rel="noopener noreferrer"></a>
+    </div>
+   </div>
+  </div>
+ </section>
 </section>
 <section id="championship" class="champ section">
  <div class="format reveal">

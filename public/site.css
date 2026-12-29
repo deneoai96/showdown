@@ -354,3 +354,72 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
  .dj-name{font-size:20px}
  .dj-profile.instagram + .share-dj{margin-left:0}
 }
+
+/* Venue and travel */
+.event.section{grid-template-columns:minmax(0,1fr) minmax(340px,1fr);gap:clamp(36px,7vw,156px)}
+.event .logistics{margin-top:clamp(28px,3vw,58px)}
+.venue-jump{white-space:nowrap;text-decoration:underline;text-underline-offset:.18em}
+#venue{min-width:0;width:100%;max-width:760px;justify-self:end;scroll-margin-top:20px}
+#venue-label{font-size:12px;font-weight:500;color:#bbb;letter-spacing:.16em;margin:0 0 11px}
+.venue-card{--red:#fa626b;--cut:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);clip-path:var(--cut);background:linear-gradient(145deg,#b94650,#86333c 40%,var(--red));padding:0 1px 1px}
+.venue-map{position:relative;width:100%;background:#414144;aspect-ratio:2.71;isolation:isolate;min-height:120px}
+.venue-preview,.venue-preview img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+.venue-preview:focus-visible,.map-credit:focus-visible{outline-offset:-2px}
+.venue-preview:before{content:"";position:absolute;z-index:1;left:50%;top:50%;transform:translate(-50%,-50%);width:10px;height:10px;border:2px solid #fff;background:var(--red);box-shadow:0 0 13px 3px #ff5969ac}
+.venue-preview span{position:absolute;top:calc(50% + 10px);left:50%;transform:translateX(-50%);color:#fff;font-size:clamp(11px,1vw,15px);line-height:1.3;white-space:nowrap;text-shadow:0 1px 2px #111,0 0 5px black,0 0 9px #000;letter-spacing:.02em;text-transform:uppercase;font-weight:700}
+.map-credit{position:absolute;bottom:0;left:0;background:#111c;padding:3px 5px;font:10px/1.2 Arial,sans-serif;color:#eee;text-decoration:underline;text-underline-offset:2px}
+.venue-body{clip-path:var(--cut);padding:clamp(13px,1.35vw,24px);background:radial-gradient(ellipse at 10% 0,#1a101372,transparent 65%),#09090b;font:500 clamp(15px,1.18vw,19px)/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#fafafa}
+.venue-details{display:flex;align-items:center;gap:16px;padding:0 4px;margin-bottom:14px}
+.venue-details strong{text-transform:uppercase;letter-spacing:.005em;font-weight:600}
+.venue-body svg{flex:none;width:1em;height:1em}
+.venue-details>svg,.venue-btn.primary svg{width:.94em;height:.94em}
+#venue-address{color:#cccbcf;margin-top:2px;user-select:text;-webkit-user-select:text}
+.venue-hint{font-size:.82em;color:#afafb5;margin-top:2px}
+#travel{border:0;min-width:0;margin:0;padding:0}
+#travel legend,.ride-label{text-transform:uppercase;font-weight:600;letter-spacing:.025em;font-size:.82em;color:#c1c0c4;padding:0;margin-bottom:11px}
+.travel-options,.venue-pair{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.travel-options{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.travel-options label{position:relative;display:flex;cursor:pointer;min-width:0}
+.travel-options input{position:absolute;opacity:0;inset:0;margin:0;width:100%;height:100%;cursor:pointer}
+.travel-options span,.venue-btn{display:flex;align-items:center;justify-content:center;gap:.55em;min-height:clamp(52px,4vw,64px);padding:8px 3px;border-radius:14px;border:1px solid #ffffff26;background:#19191c;color:#f7f7f8;font-weight:600;text-align:center;letter-spacing:-.01em}
+.travel-options span{pointer-events:none;min-height:clamp(44px,3.6vw,56px);width:100%}
+.venue-btn svg,.travel-options svg{width:1.23em;height:1.23em}
+.venue-pair #google-maps svg,.venue-pair #copy-address svg{width:.98em;height:.98em}
+.venue-btn.primary,.travel-options input:checked+span{background:#f8f8fa;color:#09090b;border-color:transparent}
+.venue-btn.primary,.venue-pair,.ride-label{margin-top:12px}
+.venue-pair #google-maps:has(+[hidden]){grid-column:1/-1}
+.venue-btn:focus-visible,.travel-options input:focus-visible+span,#manual-address a:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.venue-btn:active,.travel-options input:active+span{filter:brightness(.82)}
+@media(hover:hover){.venue-btn:hover,.travel-options input:hover+span{border-color:#fff9;filter:brightness(1.12)}}
+#ride-hint{text-wrap:balance;margin-top:8px;color:#c0bfc4}
+#manual-address{margin-top:12px;font-size:.9em}
+#address-value{display:block;background:#222;color:white;width:100%;border:1px solid #888;padding:10px;margin-top:5px;font-size:1rem}
+#continue-ride{display:inline-block;padding:12px 0;text-decoration:underline}
+@media(min-width:801px) and (max-width:900px){
+ .event.section{gap:36px}
+ .event.section h2{font-size:7.5vw}
+ .event .tools{gap:16px;font-size:12px}
+ .event .tools .btn,.event .calendar{font-size:12px}
+}
+@media(max-width:800px){
+ .event.section{grid-template-columns:minmax(0,1fr)}
+ #venue{max-width:600px;justify-self:start}
+}
+@media(max-width:620px){
+ #venue{width:calc(100% + 3.5vw);max-width:none;margin-inline:-1.75vw}
+ .venue-details{margin-bottom:15px}
+ .ride-label{margin-top:13px}
+ .venue-map{min-height:118px}
+}
+@media(max-width:385px),(min-width:801px) and (max-width:850px){
+ .venue-body{font-size:14px;padding:12px}
+ .venue-pair{gap:8px}
+ .travel-options{gap:6px}
+ .travel-options span,.venue-btn{gap:6px}
+}
+@media(max-width:350px){
+ .venue-body{font-size:13px;padding:10px}
+ .venue-details{gap:10px}
+ .travel-options span,.venue-btn{gap:4px}
+ .venue-pair svg{width:.98em;height:.98em}
+}

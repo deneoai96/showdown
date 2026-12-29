@@ -2,11 +2,13 @@
   "schema_version": 1,
   "slug": "melbourne-2027",
   "published": true,
-  "revision": 2,
+  "revision": 3,
   "artists": [
     {
       "id": "ae0fbe13-fb6f-4074-9f70-c573a58a8e3f",
-      "display_name": "BASSBREWER"
+      "display_name": "BASSBREWER",
+      "instagram_url": "https://www.instagram.com/jessjes_/",
+      "soundcloud_url": "https://soundcloud.com/basssbrewer"
     },
     {
       "id": "2e9d8cf7-9087-4e4c-95a8-1dffecf63801",
@@ -50,7 +52,9 @@
     },
     {
       "id": "c7af98c2-3bd9-482d-bf0f-dc0d03b5cdf6",
-      "display_name": "DOS"
+      "display_name": "DOS",
+      "instagram_url": "https://www.instagram.com/ca1dz/",
+      "soundcloud_url": "https://soundcloud.com/ca1dz"
     },
     {
       "id": "98dd594c-9115-4682-a8d2-e0c84fbb1a2a",
@@ -60,7 +64,8 @@
     },
     {
       "id": "f981995a-4095-4aa2-9e48-86d72ff8df4a",
-      "display_name": "MEEKS"
+      "display_name": "MEEKS",
+      "instagram_url": "https://www.instagram.com/j.meeks__/"
     },
     {
       "id": "9fb2f9a5-626b-4c53-8c1b-c30c26fe688c",
@@ -119,7 +124,8 @@
     },
     {
       "id": "3898b73f-3077-45cf-827d-78ac24bf2f95",
-      "display_name": "TAAPE"
+      "display_name": "TAAPE",
+      "instagram_url": "https://www.instagram.com/taape.wav/"
     },
     {
       "id": "46e7beb0-4e8d-46f4-a82a-d70ef6a45565",

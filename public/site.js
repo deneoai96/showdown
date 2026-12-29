@@ -282,3 +282,69 @@
     document.fonts.ready.then(visit);
   }
 })();
+
+(() => {
+  'use strict';
+  const venue=document.querySelector('#venue');
+  if (!venue) return;
+  const find=selector=>venue.querySelector(selector);
+  const travel=find('#travel'), apple=find('#apple-maps'), google=find('#google-maps');
+  const preview=find('.venue-preview');
+  const copy=find('#copy-address'), notice=find('#address-status');
+  const manual=find('#manual-address'), input=find('#address-value'), next=find('#continue-ride');
+  const address=find('#venue-address').textContent.trim();
+  const didi=find('#venue-didi');
+  let timer;
+  function updateDirections() {
+    const choice=find('input[name="travel"]:checked');
+    const a=new URL(apple.href), g=new URL(google.href);
+    a.searchParams.set('dirflg',choice.dataset.flag);
+    g.searchParams.set('travelmode',choice.value);
+    apple.href=a.href;
+    if (preview) preview.href=a.href;
+    google.href=g.href;
+  }
+  travel.addEventListener('change',updateDirections);
+  window.addEventListener('pageshow',updateDirections);
+  updateDirections();
+  travel.hidden=false;
+  copy.hidden=false;
+  find('#ride-hint').hidden=false;
+  if (!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) &&
+      !(navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)) {
+    didi.href='https://web.didiglobal.com/au/rider/';
+  }
+  async function copyDestination(ride) {
+    clearTimeout(timer);
+    manual.hidden=true;
+    notice.textContent='';
+    const label=copy.querySelector('span');
+    label.textContent='Copy address';
+    try {
+      await navigator.clipboard.writeText(address);
+    } catch {
+      manual.hidden=false;
+      next.hidden=!ride;
+      if (ride) {
+        next.href=ride.href;
+        next.textContent='Open '+ride.textContent.trim();
+      }
+      input.focus();
+      input.select();
+      notice.textContent='Automatic copying unavailable. Copy the selected address.';
+      return;
+    }
+    label.textContent='Address copied';
+    notice.textContent='Address copied';
+    timer=setTimeout(()=>{ label.textContent='Copy address'; notice.textContent=''; },2400);
+    if (ride) window.location.assign(ride.href);
+  }
+  copy.addEventListener('click',()=>copyDestination());
+  for (const ride of venue.querySelectorAll('[data-copy-first]')) {
+    ride.addEventListener('click',event=>{
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      copyDestination(ride);
+    });
+  }
+})();

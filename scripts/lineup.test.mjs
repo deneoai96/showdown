@@ -100,3 +100,15 @@ test('malformed IDs, empty names and duplicate identities fail validation',()=>{
     assert.throws(()=>validateLineup(raw,melbourne));
   }
 });
+
+test('the four additional public Instagram links and two linked artist profiles stay paired',()=>{
+  const lineup=validateLineup(source,melbourne);
+  for(const [name,instagram,soundcloud] of [
+    ['BASSBREWER','jessjes_','basssbrewer'],['DOS','ca1dz','ca1dz'],
+    ['MEEKS','j.meeks__'],['TAAPE','taape.wav']
+  ]){
+    const artist=lineup.artists.find(a=>a.display_name===name);
+    assert.equal(artist.instagram_url,'https://www.instagram.com/'+instagram+'/');
+    if(soundcloud) assert.equal(artist.soundcloud_url,'https://soundcloud.com/'+soundcloud);
+  }
+});

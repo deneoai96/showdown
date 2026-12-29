@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFile,writeFile,cp,mkdir,rm} from 'node:fs/promises';
 import {calendar,dateText,getEvent} from './event.mjs';
+import {venueLinks} from './venue.mjs';
 import {validateLineup} from './lineup.mjs';
 const read=p=>readFile(p,'utf8');
 const {event:e,source}=await getEvent();
@@ -9,14 +10,32 @@ const esc=s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const shortdate=dateText(e.starts_at,{weekday:'short',day:'numeric',month:'short',year:'numeric'}).replaceAll(',','');
 const date=iso=>dateText(iso,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replaceAll(',','');
 const time=iso=>dateText(iso,{hour:'numeric',minute:'numeric',hour12:true}).replace(':00','').replace(/[\s\u202f]/g,'').toLowerCase();
-const data={...e,perround:e.contestant_count/e.round_count,date:date(e.starts_at),shortdate,time:time(e.starts_at)+' – '+time(e.ends_at),starttime:time(e.starts_at),endtime:time(e.ends_at),enddate:date(e.ends_at),year:dateText(e.starts_at,{year:'numeric'}),map:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(e.venue+', '+e.address+', Australia')};
+const {pinned,apple,google,uber,didi}=venueLinks(e);
+const data={...e,apple,google,uber,didi,perround:e.contestant_count/e.round_count,date:date(e.starts_at),shortdate,time:time(e.starts_at)+' – '+time(e.ends_at),starttime:time(e.starts_at),endtime:time(e.ends_at),enddate:date(e.ends_at),year:dateText(e.starts_at,{year:'numeric'})};
 const instagram='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.8" y="2.8" width="18.4" height="18.4" rx="5.4"/><circle cx="12" cy="12" r="4.45"/><circle cx="17.65" cy="6.4" r="1.2" fill="currentColor" stroke="none"/></svg>';
 const soundcloud='<svg aria-hidden="true" viewBox="0 0 36 20"><path d="M1 12v3m2.6-5v7m2.6-8.5V18m2.6-13v13m2.6-14v14m2.6-11v11"/><path fill="currentColor" stroke="none" d="M16 3.2A9.1 9.1 0 0 1 30 9a5.1 5.1 0 1 1 .8 10.1H17.4c-.8 0-1.4-.5-1.4-1.3Z"/></svg>';
 function profile(url,platform,icon,name) {
   if (!url) return '';
   return `<a class="dj-profile ${platform.toLowerCase()}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${name} on ${platform} (opens in a new tab)" title="${name} on ${platform}">${icon}</a>`;
 }
+const icon=shapes=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
 const pieces={
+  pinIcon:icon('<path d="M5 6 8 3h8l3 3v7l-7 8-7-8Z"/><circle cx="12" cy="9.5" r="1.7" fill="currentColor" stroke="none"/>'),
+  carIcon:icon('<path d="m3.5 10 1.7-5A2.5 2.5 0 0 1 7.6 3.5h8.8A2.5 2.5 0 0 1 18.8 5l1.7 5M4 10h16c1.1 0 2 .9 2 2v5H2v-5c0-1.1.9-2 2-2ZM3 17v2.5h3V17m12 0v2.5h3V17M5 13.5h2m10 0h2m-9 .5h4"/>'),
+  trainIcon:icon('<rect x="5" y="2" width="14" height="16" rx="3"/><path d="M5 6h14M5 12h14m-11 3h.5m7 0h.5M9 18l-3 4m9-4 3 4M8 20.5h8"/>'),
+  walkIcon:icon('<circle cx="14.4" cy="3" r="1.65" fill="currentColor"/><path d="m6 12 1-4 5-2 3 5 4 1m-7-6-2 8 4 2 1 6m-6-5-3 5"/>'),
+  mapIcon:icon('<path d="m2.5 5 6-2.5 7 3 6-2.5v16l-6 2.5-7-3-6 2.5Zm6-2.5v16m7-13v16"/>'),
+  copyIcon:icon('<rect x="8.5" y="8.5" width="12" height="12" rx="1"/><path d="M14.5 5.5V3h-11v11H6"/>'),
+  venueMap:pinned?`<div class="venue-map">
+   <a href="${esc(apple)}" class="venue-preview" aria-label="Open directions to ${esc(e.venue)} in Apple Maps" target="_blank" rel="noopener noreferrer">
+    <img alt="" width="1120" height="414" src="data:image/svg+xml;base64,${(await readFile('data/qqq-st-park.svg')).toString('base64')}">
+    <span aria-hidden="true">${esc(e.venue)}</span>
+   </a>
+   <a class="map-credit" href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer" target="_blank">© OpenStreetMap contributors</a>
+  </div>`:'',
+  uberCopy:pinned?'':' data-copy-first',
+  rideHint:pinned?'Tap DiDi to copy the address, then paste it into “Where to?”':'Tap a ride app to copy the address, then paste it into your destination.',
+
   lineup:lineup.artists.map(({id,display_name,instagram_url,soundcloud_url})=>{
     const name=esc(display_name);
     return `<li id="dj-${id}" class="dj" tabindex="-1">

@@ -26,6 +26,12 @@ For the hosted event feed, use the **SHOWDOWN** Supabase project. Inspect the pu
 
 Both unset selects the bundled listing. Incomplete configuration or a failed configured query stops the build. Review the build log for the event source. Redeploy after edits. Unpublishing the database row does not remove a previously built static listing. To withdraw the event immediately, remove the live deployment or publish a replacement.
 
+## Venue and travel
+
+The [venue card](https://showdownaus.com/#venue) starts with public transport. Apple Maps and Google Maps receive the selected travel mode and the published address. The visitor chooses a starting point in their maps app. The site requests no location access. Uber gets a suggested destination. DiDi copies the address for pasting in the rider app. The visitor must confirm the trip with the provider.
+
+The local street illustration in `data/qqq-st-park.svg` uses [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) road geometry under the ODbL, projected around the QQQ ST. Park point from the [event directions](https://www.linesapp.co/event/showdown-championship-2027-01-23-qqq-st-park-melbourne) and [venue listing](https://events.humanitix.com/jacknife-melbourne-debut-qqq-sep-28). Keep the attribution visible. The image, Google place ID and Uber drop-off are tied to the exact venue name and address in `scripts/venue.mjs`. If either changes, the build omits the old pin and uses the new address. Verify the new location and replace the map before enabling another pin.
+
 ## Melbourne lineup
 
 The [public lineup](https://showdownaus.com/#lineup) and [lineup feed](https://showdownaus.com/lineup.json) come from `data/melbourne-2027.json`. This file contains only names and artist profile links approved for public release. Store no private details or draft assignments in this repository. Run `npm test` and `npm run build` before publishing, then `npm run check:live` after deployment to compare both public origins with the release.
