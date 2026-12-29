@@ -1,6 +1,8 @@
 import {strict as assert} from 'node:assert';
 import {resolveNs} from 'node:dns/promises';
+import {readFile} from 'node:fs/promises';
 import {validate} from './event.mjs';
+import {validateLineup} from './lineup.mjs';
 const origin='https://showdownaus.com';
 const check=async(path,host=origin)=>{
  const res=await fetch(host+path,{signal:AbortSignal.timeout(12000),redirect:'manual'});
@@ -34,6 +36,22 @@ const checks=[
    assert.deepEqual(await response.json(),{ok:false});
  }],
  ['Published event data',async()=>validate(await (await check('/event.json')).json())],
+ ...[origin,'https://showdownaus.pages.dev'].map(host=>['Melbourne lineup on '+host,async()=>{
+   const [page,event,feed,source]=await Promise.all([
+     check('/',host).then(r=>r.text()),
+     check('/event.json',host).then(r=>r.json()).then(validate),
+     check('/lineup.json',host).then(r=>{
+       assert(r.headers.get('content-type')?.includes('application/json'));
+       return r.json();
+     }),
+     readFile(new URL('../data/melbourne-2027.json',import.meta.url),'utf8').then(JSON.parse)
+   ]);
+   assert.deepEqual(validateLineup(feed,event),source);
+   assert(page.includes('href="#lineup"') && page.includes('id="lineup"'));
+   const rows=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>\s*<span class="dj-name">([^<]+)<\/span>/g)];
+   const escapeName=name=>name.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+   assert.deepEqual(rows.map(([,id,name])=>[id,name]),source.artists.map(a=>[a.id,escapeName(a.display_name)]));
+ }]),
  ['Calendar and photography',async()=>{
   assert((await (await check('/showdown.ics')).text()).includes('BEGIN:VEVENT'));
   for(const asset of ['yvette-de-wit.jpg','championship.png','showdown-crest.png'])assert((await check('/assets/'+asset)).headers.get('content-type')?.startsWith('image/'));

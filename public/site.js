@@ -174,3 +174,111 @@
   });
   form.hidden = false;
 })();
+
+(() => {
+  'use strict';
+  const section = document.getElementById('lineup');
+  if (!section) return;
+  const find = selector => section.querySelector(selector);
+  const items = [...section.querySelectorAll('.dj')];
+  const search = find('#dj-search'), filter = find('#saved-only');
+  const empty = find('#dj-empty'), note = find('#save-note');
+  const fallback = find('#dj-copy'), link = find('#dj-url');
+  const storageKey = 'showdown.saved.' + section.dataset.event;
+  const known = new Set(items.map(item => item.id));
+  function bookmarks() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(storageKey));
+      return new Set(Array.isArray(ids) ? ids.filter(id => known.has(id)) : []);
+    } catch { return new Set(); }
+  }
+  let saved = bookmarks(), onlySaved = false, timer, lastShare;
+  const normalise = text => text.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu,'');
+  const name = item => item.querySelector('.dj-name').textContent;
+  function feedback(text) {
+    clearTimeout(timer);
+    const message = find('#dj-message');
+    message.textContent = text;
+    timer = setTimeout(()=>{ message.textContent = ''; },2400);
+  }
+  function update() {
+    let count=0;
+    const query=normalise(search.value);
+    for (const item of items) {
+      const active=saved.has(item.id);
+      const save=item.querySelector('.save-dj');
+      save.setAttribute('aria-pressed',String(active));
+      save.title=active?'Remove from saved':'Save DJ';
+      item.hidden=(onlySaved && !active) || !normalise(name(item)).includes(query);
+      if (!item.hidden) count++;
+    }
+    filter.setAttribute('aria-pressed',String(onlySaved));
+    filter.querySelector('span').textContent=String(saved.size);
+    empty.hidden=count!==0;
+    empty.querySelector('p').textContent=onlySaved && !saved.size
+      ? 'No saved DJs yet. Tap a bookmark beside a name to save it.'
+      : onlySaved ? 'No saved DJs match your search.' : 'No DJs match your search.';
+    find('#dj-results').textContent=count+(count===1?' DJ':' DJs')+' shown';
+  }
+  const reset=()=>{ search.value=''; onlySaved=false; update(); };
+  async function share(item, button) {
+    const url='https://showdownaus.com/#'+item.id;
+    const title=name(item)+' at SHOWDOWN Melbourne';
+    fallback.hidden=true;
+    if (navigator.share) {
+      try { await navigator.share({title,text:title,url}); return; }
+      catch (error) { if (error.name==='AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      feedback('Link copied for '+name(item));
+    } catch {
+      lastShare=button;
+      link.value=url;
+      fallback.hidden=false;
+      link.focus();
+      link.select();
+    }
+  }
+  const closeCopy=()=>{ fallback.hidden=true; lastShare?.focus(); };
+  fallback.querySelector('button').addEventListener('click',closeCopy);
+  fallback.addEventListener('keydown',e=>{ if(e.key==='Escape') closeCopy(); });
+  find('#dj-list').addEventListener('click',e=>{
+    const button=e.target.closest('button');
+    if (!button) return;
+    const item=button.closest('.dj');
+    if (button.classList.contains('share-dj')) return share(item,button);
+    const remove=saved.has(item.id);
+    if (remove) saved.delete(item.id);
+    else saved.add(item.id);
+    try { localStorage.setItem(storageKey,JSON.stringify([...saved])); }
+    catch { note.textContent='Bookmarks are temporary because this browser blocks storage.'; }
+    update();
+    if (item.hidden) filter.focus({preventScroll:true});
+    feedback(remove?'Removed '+name(item)+' from saved':name(item)+' saved');
+  });
+  search.addEventListener('input',update);
+  filter.addEventListener('click',()=>{ onlySaved=!onlySaved; update(); });
+  empty.querySelector('button').addEventListener('click',()=>{ reset(); search.focus(); });
+  window.addEventListener('storage',e=>{
+    if (e.key===null || e.key===storageKey) { saved=bookmarks(); update(); }
+  });
+  function visit() {
+    const id=location.hash.slice(1);
+    if (!known.has(id)) return;
+    reset();
+    const item=document.getElementById(id);
+    item.scrollIntoView({block:'center',behavior:'instant'});
+    item.focus({preventScroll:true});
+  }
+  find('.lineup-tools').hidden=false;
+  section.querySelectorAll('.dj button').forEach(b=>{ b.hidden=false; });
+  note.hidden=false;
+  window.addEventListener('hashchange',visit);
+  update();
+  if (known.has(location.hash.slice(1))) {
+    visit();
+    document.fonts.ready.then(visit);
+  }
+})();

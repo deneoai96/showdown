@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "slug": "melbourne-2027",
+  "published": true,
+  "revision": 1,
+  "artists": [
+    {
+      "id": "ae0fbe13-fb6f-4074-9f70-c573a58a8e3f",
+      "display_name": "BASSBREWER"
+    },
+    {
+      "id": "2e9d8cf7-9087-4e4c-95a8-1dffecf63801",
+      "display_name": "BASSKAT"
+    },
+    {
+      "id": "929a0bae-5734-4e6b-8cf0-ac4f80c3afe2",
+      "display_name": "BINDI"
+    },
+    {
+      "id": "257f4587-8121-4957-bd40-67091e0ab9e1",
+      "display_name": "BUDSON"
+    },
+    {
+      "id": "b52cdbfc-8ac6-4513-99b4-b167b1883651",
+      "display_name": "BUFFY"
+    },
+    {
+      "id": "6f51a409-d77c-4d08-bef7-52cc65507948",
+      "display_name": "CALL ME JOSH"
+    },
+    {
+      "id": "352768ae-72b8-4735-b196-04cf94030e66",
+      "display_name": "CAPSLACH"
+    },
+    {
+      "id": "93219988-66ba-4615-a576-55ae45edffee",
+      "display_name": "CYPREX"
+    },
+    {
+      "id": "c7af98c2-3bd9-482d-bf0f-dc0d03b5cdf6",
+      "display_name": "DOS"
+    },
+    {
+      "id": "98dd594c-9115-4682-a8d2-e0c84fbb1a2a",
+      "display_name": "DREER"
+    },
+    {
+      "id": "f981995a-4095-4aa2-9e48-86d72ff8df4a",
+      "display_name": "MEEKS"
+    },
+    {
+      "id": "9fb2f9a5-626b-4c53-8c1b-c30c26fe688c",
+      "display_name": "JJRODEO"
+    },
+    {
+      "id": "d5598abb-f3ef-4a1b-aa7f-3eaa5bcd4f23",
+      "display_name": "JWALKER"
+    },
+    {
+      "id": "410eef50-1e72-4df4-bd8a-3df00e543094",
+      "display_name": "KARDIA"
+    },
+    {
+      "id": "8be449e8-0442-4c22-9e77-a4f4a29176dd",
+      "display_name": "KTRAPS"
+    },
+    {
+      "id": "52ab4575-6e07-4c2a-b8b0-2eeb6dcfb301",
+      "display_name": "MOSHLA BOYS"
+    },
+    {
+      "id": "d44a6f06-8499-44e6-aed3-1cc7935b3740",
+      "display_name": "NUKED"
+    },
+    {
+      "id": "0a57d840-fbdc-48d4-8283-9a1556a1ebce",
+      "display_name": "OPERATOR"
+    },
+    {
+      "id": "bde157a7-59a7-43b6-b606-05c4df2eb1d0",
+      "display_name": "DJ QUALITY TIME"
+    },
+    {
+      "id": "d402d29e-1f8d-49b3-a681-d5ca1ccff1a9",
+      "display_name": "REAL FAYK"
+    },
+    {
+      "id": "22d34a2c-a08c-420b-86b3-32367c5b0abd",
+      "display_name": "REGNANS"
+    },
+    {
+      "id": "3898b73f-3077-45cf-827d-78ac24bf2f95",
+      "display_name": "TAAPE"
+    },
+    {
+      "id": "46e7beb0-4e8d-46f4-a82a-d70ef6a45565",
+      "display_name": "VISALA"
+    },
+    {
+      "id": "04e85ea6-7731-42d4-b7d2-c8730d2d0ee6",
+      "display_name": "WHICH HAZEL?"
+    },
+    {
+      "id": "4436887d-75da-461f-b673-b4946e9d179c",
+      "display_name": "YASUMI"
+    }
+  ]
+}

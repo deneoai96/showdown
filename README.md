@@ -26,6 +26,14 @@ For the hosted event feed, use the **SHOWDOWN** Supabase project. Inspect the pu
 
 Both unset selects the bundled listing. Incomplete configuration or a failed configured query stops the build. Review the build log for the event source. Redeploy after edits. Unpublishing the database row does not remove a previously built static listing. To withdraw the event immediately, remove the live deployment or publish a replacement.
 
+## Melbourne lineup
+
+The [public lineup](https://showdownaus.com/#lineup) and [lineup feed](https://showdownaus.com/lineup.json) come from `data/melbourne-2027.json`. This file contains only names approved for public release. Store no private details or draft assignments in this repository. Run `npm test` and `npm run build` before publishing, then `npm run check:live` after deployment to compare both public origins with the release.
+
+Clients can fetch `/lineup.json` separately from `/event.json`. Require `schema_version` 1, a matching event `slug`, `published` true, a positive integer `revision` and an `artists` array matching the event's contestant count. Each entry has a stable UUID `id` and a `display_name`. Link to a DJ with `https://showdownaus.com/#dj-<id>`. Array order follows the poster. It conveys no set time, round or ranking. If the feed is unavailable, keep the main event information accessible.
+
+Keep IDs through spelling or order changes, allocate a new ID to a replacement artist, and increment the revision for each release. Update the poster test alongside an approved lineup change. Republish the site to make corrections effective. The web page stores bookmarks in the visitor's browser only. Saving a DJ has no effect on voting.
+
 ## Production release
 
 1. Push the reviewed files to main in the intended repository. For a fresh empty remote, the archive includes all source files needed for the first commit. Confirm the correct GitHub account has write permission. Avoid force-pushing over work added by others.

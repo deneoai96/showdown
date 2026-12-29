@@ -30,7 +30,7 @@
 <header id="header">
  <a class="wordmark" href="#home" aria-label="Showdown Australia home">SHOWDOWN</a>
  <nav id="nav" aria-label="Main">
-  <a href="#event">Event</a><a href="#championship">Championship</a><a href="#interest">DJ interest</a><a href="#faq">FAQ</a>
+  <a href="#event">Event</a><a href="#championship">Championship</a><a href="#lineup">Lineup</a><a href="#interest">DJ interest</a><a href="#faq">FAQ</a>
  </nav>
  <div class="actions">
   <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
@@ -44,7 +44,10 @@
   <p class="present">Beatdown presents</p>
   <h1><span class="sr">SHOWDOWN Championship, Australian bass music DJ competition</span><img src="assets/championship.png" width="960" height="960" alt=""></h1>
  </div>
- <a class="hero-interest" href="#interest">DJ at the next SHOWDOWN <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1v13m-6-6 6 6 6-6"/></svg></a>
+ <div class="hero-links">
+  <a href="#lineup">View lineup</a>
+  <a href="#interest">Play the next one <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1v13m-6-6 6 6 6-6"/></svg></a>
+ </div>
  <div class="hero-base">
   <a href="#event" class="city">
    <span class="kicker"><b class="dot"></b><span id="edition">Next event</span></span>
@@ -84,8 +87,34 @@
  <div class="judging reveal">
   <p class="plain">{{perround}} DJs play each round. The judges score the live sets, and the crowd gets a vote.</p>
   <p class="plain">SHOWDOWN gives emerging bass DJs a chance to take the mixes they’ve been working on at home and play them on a club system in front of a crowd.</p>
-  <a href="#faq" class="underline">Competition FAQ</a>
+  <a href="#lineup" class="underline">See all {{contestant_count}} DJs <span aria-hidden="true">↓</span></a>
  </div>
+</section>
+<section id="lineup" aria-labelledby="lineup-title" data-event="{{slug}}">
+ <div class="lineup-head">
+  <div>
+   <p class="kicker">{{city}} <span aria-hidden="true">/</span> {{contestant_count}} DJs</p>
+   <h2 id="lineup-title">The lineup</h2>
+   <p class="lineup-note">Listed in poster order. Set times to come.</p>
+  </div>
+  <div class="lineup-tools" hidden>
+   <label class="dj-search">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 6 6"/></svg>
+    <input type="search" id="dj-search" placeholder="Find a DJ" aria-label="Find a DJ" aria-controls="dj-list" maxlength="80" autocomplete="off" spellcheck="false">
+   </label>
+   <button id="saved-only" type="button" aria-controls="dj-list" aria-pressed="false">Saved <span>0</span></button>
+  </div>
+ </div>
+ <ul id="dj-list" role="list">
+{{lineup}}
+ </ul>
+ <div id="dj-empty" hidden>
+  <p></p><button type="button" class="underline">Show all DJs</button>
+ </div>
+ <p id="save-note" class="lineup-note" hidden>Bookmarks stay in this browser. Voting is on the night.</p>
+ <span class="sr" id="dj-results" role="status"></span>
+ <div class="lineup-toast" id="dj-message" role="status"></div>
+ <div id="dj-copy" hidden><label for="dj-url">Copy this DJ’s link</label><input id="dj-url" readonly><button type="button">Close</button></div>
 </section>
 <section class="interest section" id="interest" aria-labelledby="interest-title">
  <div class="reveal">
