@@ -7,6 +7,11 @@ const check=async(path,host=origin)=>{
  assert.equal(res.status,200,'Unexpected status on '+host+path);
  return res;
 };
+function htmlAsset(page,name) {
+  const asset=page.split('"').find(value=>value.startsWith(name+'?v='));
+  assert(asset && /^[a-f0-9]{16}$/.test(asset.split('?v=')[1]),'Missing asset version for '+name);
+  return asset;
+}
 const checks=[
  ['Cloudflare nameservers',async()=>{
   const servers=await resolveNs('showdownaus.com');
@@ -19,6 +24,11 @@ const checks=[
  ['Interest form and read protection',async()=>{
    const page=await (await check('/')).text();
    assert(page.includes('id="interest-form"') && page.includes('href="#interest"'));
+   for(const asset of ['site.js','site.css']) {
+     const url=htmlAsset(page,asset);
+     const content=await (await check('/'+url)).text();
+     assert(content.includes(asset==='site.js'?'/api/interest':'.interest-panel'));
+   }
    const response=await fetch(origin+'/api/interest',{signal:AbortSignal.timeout(9000),redirect:'manual'});
    assert.equal(response.status,405);
    assert.deepEqual(await response.json(),{ok:false});

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {readFile,writeFile,cp,mkdir,rm} from 'node:fs/promises';
 import {calendar,dateText,getEvent} from './event.mjs';
 const read=p=>readFile(p,'utf8');
@@ -17,6 +18,11 @@ let html=(await read('index.template.html')).replace(/{{(\w+)}}/g,(_,key)=>{
  if(!Object.hasOwn(data,key))throw new Error('Missing field '+key);
  return esc(data[key]);
 });
+// A returning browser can otherwise combine today's HTML with older cached assets.
+for(const name of ['site.css','site.js']) {
+  const version=createHash('sha256').update(await readFile('public/'+name)).digest('hex').slice(0,16);
+  html=html.replace('"'+name+'"','"'+name+'?v='+version+'"');
+}
 await rm('dist',{recursive:true,force:true});
 await mkdir('dist',{recursive:true});
 await cp('public','dist',{recursive:true});
