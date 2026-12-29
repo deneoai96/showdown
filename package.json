@@ -1,0 +1,16 @@
+{
+  "name": "showdown-australia",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "preview:file": "node scripts/standalone.mjs",
+    "check:live": "node scripts/check-live.mjs"
+  }
+}

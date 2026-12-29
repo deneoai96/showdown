@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090909">
+<title>SHOWDOWN Championship — {{city}} | {{date}}</title>
+<meta name="description" content="Beatdown presents SHOWDOWN, a live bass music DJ competition. {{contestant_count}} DJs compete across {{round_count}} rounds at {{venue}}, {{city}} on {{date}}. Event details and tickets.">
+<link rel="canonical" href="https://showdownaus.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://showdownaus.com/">
+<meta property="og:title" content="SHOWDOWN Championship — {{city}}">
+<meta property="og:description" content="{{contestant_count}} DJs. {{round_count}} rounds. One champion. {{date}} at {{venue}}. Presented by Beatdown.">
+<meta property="og:image" content="https://showdownaus.com/assets/showdown-crest.png">
+<meta property="og:image:alt" content="SHOWDOWN Championship crest in black on white">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="2259">
+<meta property="og:image:height" content="1425">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="assets/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">{{jsonld}}</script>
+</head>
+<body>
+<a class="skip" href="#event">Skip to event details</a>
+<header id="header">
+ <a class="wordmark" href="#home" aria-label="Showdown Australia home">SHOWDOWN</a>
+ <nav id="nav" aria-label="Main">
+  <a href="#event">Event</a><a href="#championship">Championship</a><a href="#faq">FAQ</a>
+ </nav>
+ <div class="actions">
+  <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
+  <button id="menu" aria-label="Open menu" aria-expanded="false" aria-controls="nav"><i></i><i></i></button>
+ </div>
+</header>
+<main>
+<section id="home" class="hero" aria-label="SHOWDOWN Championship, {{city}}" data-start="{{starts_at}}" data-end="{{ends_at}}">
+ <div class="photo"><img src="assets/yvette-de-wit.jpg" alt="" width="1920" height="1280" fetchpriority="high"></div>
+ <div class="identity">
+  <p class="present">Beatdown presents</p>
+  <h1><span class="sr">SHOWDOWN Championship — Australian bass music DJ competition</span><img src="assets/championship.png" width="960" height="960" alt=""></h1>
+ </div>
+ <div class="hero-base">
+  <a href="#event" class="city">
+   <span class="kicker"><b class="dot"></b><span id="edition">Next event</span></span>
+   <strong>{{city}}</strong>
+   <span class="when">{{shortdate}} <i></i> {{venue}}</span>
+  </a>
+  <a class="explore" href="#event" aria-label="Scroll to event details"><i></i></a>
+  <div class="clock" role="timer" aria-label="Time until doors open">
+   <span id="clockTitle">Doors open in</span>
+   <div class="units">{{clock}}</div>
+  </div>
+ </div>
+</section>
+<section id="event" class="event section">
+ <div class="side reveal">
+  <p class="kicker">The event</p>
+  <h2>SHOWDOWN<br>{{city}}</h2>
+  <p class="plain">Beatdown brings {{contestant_count}} emerging DJs to {{venue}} for the first SHOWDOWN. Expect drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap.</p>
+ </div>
+ <div class="logistics reveal">
+  <dl>
+   <div><dt>When</dt><dd>{{date}}<small>{{time}} · Melbourne time</small></dd></div>
+   <div><dt>Where</dt><dd><a class="underline" href="{{map}}" rel="noopener noreferrer" target="_blank">{{venue}}</a><small>{{address}}</small></dd></div>
+   <div><dt>Entry</dt><dd>18+ <small>Tickets via Resident Advisor</small></dd></div>
+  </dl>
+  <div class="tools">
+   <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
+   <a class="calendar" href="showdown.ics" download="SHOWDOWN-Melbourne.ics"><span aria-hidden="true">＋</span> Add to calendar</a>
+  </div>
+ </div>
+</section>
+<section id="championship" class="champ section">
+ <div class="format reveal">
+  <p class="kicker">The championship</p>
+  <h2><span>{{contestant_count}} DJs.</span> <span>{{round_count}} rounds.</span> <span>One champion.</span></h2>
+ </div>
+ <div class="judging reveal">
+  <p class="plain">{{perround}} DJs play each round. The judges score the live sets, and the crowd gets a vote.</p>
+  <p class="plain">SHOWDOWN gives emerging bass DJs a chance to take the mixes they’ve been working on at home and play them on a club system in front of a crowd.</p>
+  <a href="#faq" class="underline">Competition FAQ</a>
+ </div>
+</section>
+<section class="faq section" id="faq">
+ <div class="reveal"><p class="kicker">Event information</p><h2>FAQ</h2></div>
+ <div class="questions reveal">
+  <details><summary>What kind of music will I hear?</summary><p>Drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap. Each DJ brings their own selection.</p></details>
+  <details><summary>How does voting work?</summary><p>A panel judges the live sets and the audience gets a vote. Check with the host on the night for instructions on casting your vote.</p></details>
+  <details><summary>Can I enter as a DJ?</summary><p>For entry news, follow <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Beatdown’s event listing</a>. This site is for event information and tickets only.</p></details>
+  <details><summary>Where can I buy tickets?</summary><p>Visit <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Resident Advisor</a> for current ticket availability, prices and entry conditions. The event is for ages 18 and over.</p></details>
+  <details><summary>When does the night finish?</summary><p>Doors open at {{starttime}} on {{date}}. The event is scheduled to finish at {{endtime}} on {{enddate}}, Melbourne time.</p></details>
+ </div>
+</section>
+</main>
+<footer><div class="footer-top"><span>Presented by Beatdown</span><a href="#home">Back to top</a></div>
+<a class="giant" href="#home" aria-label="SHOWDOWN home">SHOWDOWN</a>
+<div class="footer-bottom"><span>© {{year}} SHOWDOWN Australia</span><a href="https://unsplash.com/photos/stage-light-front-of-audience-NYrVisodQ2M" target="_blank" rel="noopener noreferrer">Crowd photo by Yvette de Wit</a></div></footer>
+</body>
+</html>

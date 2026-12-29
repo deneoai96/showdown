@@ -1,0 +1,10 @@
+node_modules/
+.env*
+!.env.example
+dist/
+.vercel/
+.wrangler/
+supabase/.temp/
+.DS_Store
+*.log
+Showdown-Preview.html

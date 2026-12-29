@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {getEvent,validate,calendar,melbourne,dateText} from './event.mjs';
+const env={SUPABASE_URL:'https://tnagrhznsoieoqozeycw.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_testonly'};
+test('bundled event is available without network',async()=>{
+  assert.deepEqual((await getEvent({},()=>{throw Error()})).event,melbourne);
+});
+test('reader only requests published fields of this event',async()=>{
+  const {event}=await getEvent(env,async(url,opts)=>{
+    assert.equal(url.origin,env.SUPABASE_URL);
+    assert.equal(url.pathname,'/rest/v1/showdown_events');
+    assert.equal(url.searchParams.get('slug'),'eq.melbourne-2027');
+    assert.equal(url.searchParams.get('published'),'eq.true');
+    assert.equal(opts.headers.apikey,env.SUPABASE_PUBLISHABLE_KEY);
+    return Response.json([{...melbourne,extra:'not included'}]);
+  });
+  assert.deepEqual(melbourne,event);
+});
+test('unpublished, missing and ambiguous results stop a configured release',async()=>{
+  for (const rows of [[{...melbourne,published:false}],[],[melbourne,melbourne]])
+    await assert.rejects(getEvent(env,async()=>Response.json(rows)));
+  await assert.rejects(getEvent(env,async()=>new Response('',{status:403})),/403/);
+});
+test('rejects secrets and unrelated projects before issuing a request',async()=>{
+  for (const overrides of [{SUPABASE_URL:'https://another.supabase.co'},{SUPABASE_PUBLISHABLE_KEY:'sb_secret_testonly'},{SUPABASE_URL:''},{SUPABASE_PUBLISHABLE_KEY:''}])
+    await assert.rejects(getEvent({...env,...overrides},()=>{throw Error('attempted network')}),/Expected/);
+});
+test('overnight event is converted to UTC with Melbourne daylight saving',()=>{
+  const body=calendar(melbourne);
+  assert.match(body,/DTSTAMP:\d{8}T\d{6}Z\r\n/);
+  assert.match(body,/DTSTART:20270123T060000Z\r\nDTEND:20270123T150000Z/);
+  assert.equal(dateText(melbourne.ends_at,{day:'numeric'}),'24');
+  assert.ok(body.includes('Collingwood VIC 3066'));
+});
+test('ticket origin, valid dates, round counts and calendar safety are enforced',()=>{
+ for (const data of [{ticket_url:'https://ra.co.other.test/events/2581346'},{starts_at:'invalid'},{ends_at:melbourne.starts_at},{round_count:0},{round_count:6},{venue:'test\nX:'}])
+   assert.throws(()=>validate({...melbourne,...data}));
+});

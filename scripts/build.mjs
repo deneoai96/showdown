@@ -1,0 +1,31 @@
+import {readFile,writeFile,cp,mkdir,rm} from 'node:fs/promises';
+import {calendar,dateText,getEvent} from './event.mjs';
+const read=p=>readFile(p,'utf8');
+const {event:e,source}=await getEvent();
+const esc=s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const shortdate=dateText(e.starts_at,{weekday:'short',day:'numeric',month:'short',year:'numeric'}).replaceAll(',','');
+const date=iso=>dateText(iso,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replaceAll(',','');
+const time=iso=>dateText(iso,{hour:'numeric',minute:'numeric',hour12:true}).replace(':00','').replace(/[\s\u202f]/g,'').toLowerCase();
+const data={...e,perround:e.contestant_count/e.round_count,date:date(e.starts_at),shortdate,time:time(e.starts_at)+' – '+time(e.ends_at),starttime:time(e.starts_at),endtime:time(e.ends_at),enddate:date(e.ends_at),year:dateText(e.starts_at,{year:'numeric'}),map:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(e.venue+', '+e.address+', Australia')};
+const pieces={
+  ticket:'<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M2 5h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6z M15 5v2 M15 11v2 M15 17v2"/></svg>',
+  clock:['Days','Hrs','Min','Sec'].map((s,i)=> (i?'<em aria-hidden="true">:</em>':'')+'<span><b>–&nbsp;</b><small>'+s+'</small></span>').join(''),
+  jsonld:JSON.stringify({'@context':'https://schema.org','@type':'MusicEvent',name:'SHOWDOWN Championship',url:e.ticket_url,image:'https://showdownaus.com/assets/showdown-crest.png',startDate:e.starts_at,endDate:e.ends_at,eventAttendanceMode:'https://schema.org/OfflineEventAttendanceMode',location:{'@type':'Place',name:e.venue,address:e.address+', Australia'},organizer:{'@type':'Organization',name:'Beatdown'},typicalAgeRange:'18-'}).replaceAll('<','\\u003c')
+};
+let html=(await read('index.template.html')).replace(/{{(\w+)}}/g,(_,key)=>{
+ if (Object.hasOwn(pieces,key))return pieces[key];
+ if(!Object.hasOwn(data,key))throw new Error('Missing field '+key);
+ return esc(data[key]);
+});
+await rm('dist',{recursive:true,force:true});
+await mkdir('dist',{recursive:true});
+await cp('public','dist',{recursive:true});
+const headers=JSON.parse(await read('vercel.json')).headers[0].headers;
+await Promise.all(Object.entries({
+  'index.html':html,'showdown.ics':calendar(e),'event.json':JSON.stringify(e),
+  '_headers':'/*\n'+headers.map(h=>'  '+h.key+': '+h.value).join('\n')+'\n',
+  'robots.txt':'User-agent: *\nAllow: /\nSitemap: https://showdownaus.com/sitemap.xml\n',
+  'sitemap.xml':'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://showdownaus.com/</loc></url></urlset>'
+}).map(([file,value])=>writeFile('dist/'+file,value)));
+console.log('Built SHOWDOWN from '+source);
+
