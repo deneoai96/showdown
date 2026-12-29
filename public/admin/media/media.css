@@ -4,7 +4,7 @@
 .media-header p,.media-card h2,.media-card h3{margin:0}
 .media-back{color:#d3e960;text-decoration:none;font-weight:700;white-space:nowrap;padding:10px 0}
 .media-layout{display:grid;grid-template-columns:minmax(280px,0.86fr) minmax(320px,1.14fr);gap:18px;align-items:start}
-.media-card{background:#1a1c18;border:1px solid #333730;border-radius:10px;padding:24px;display:grid;gap:17px;min-width:0}
+.media-card{grid-template-columns:minmax(0,1fr);background:#1a1c18;border:1px solid #333730;border-radius:10px;padding:24px;display:grid;gap:17px;min-width:0}
 .media-card h2{font-size:24px;letter-spacing:-.02em}
 .media-card label:not(.rights){display:grid;gap:8px;font-size:14px;font-weight:600}
 .media-card select,.media-card input[type=datetime-local]{width:100%;min-height:46px;background:#11130f;border:1px solid #454b3d;border-radius:6px;color:#f4f4f0;padding:10px}
@@ -18,7 +18,8 @@
 .dropzone.dragover{background:#303b23;border-color:#d3e960}
 .dropzone input{max-width:100%;font-size:13px}
 .rights{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.5}
-.rights input{flex:none;margin-top:3px}
+.rights input{flex:none;width:20px;height:20px;min-height:0;padding:0;margin-top:1px;accent-color:#d3e960}
+.rights span{min-width:0;overflow-wrap:anywhere}
 .window-summary{font-size:13px;border-left:3px solid #d3e960;padding:8px 12px;background:#22281b;color:#e3ebd3}
 .window-summary.closed{border-color:#dca65d;background:#30271c}
 .assets-card{grid-column:2;grid-row:1 / span 2}
@@ -35,5 +36,5 @@
 #preview audio{width:100%}
 #message{margin-top:15px;min-height:22px;color:#e9ba85}
 [hidden]{display:none!important}
-@media(max-width:800px){.media-layout{grid-template-columns:1fr}.assets-card{grid-column:auto;grid-row:auto}.media-header{margin-bottom:20px}.media-card{padding:18px}}
-@media(max-width:420px){.media-header{flex-wrap:wrap}.asset-row{grid-template-columns:1fr}.asset-actions{justify-content:flex-start}}
+@media(max-width:800px){.media-layout{grid-template-columns:minmax(0,1fr)}.assets-card{grid-column:auto;grid-row:auto}.media-header{margin-bottom:20px}.media-card{padding:18px}}
+@media(max-width:420px){.media-header{flex-wrap:wrap}.asset-row{grid-template-columns:minmax(0,1fr)}.asset-actions{justify-content:flex-start}}
