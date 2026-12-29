@@ -1,6 +1,7 @@
 import { AwsClient } from "aws4fetch";
 
 const MiB = 1024 * 1024;
+const ARTIST_ID = /^[a-z0-9-]{1,64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const BUCKETS = Object.freeze({ mix: "showdown-mixes", profile: "showdown-artist-media" });
 export const UPLOAD_SECONDS = 30 * 60;
@@ -27,6 +28,7 @@ export class MediaError extends Error {
 }
 function ensure(ok, code, status) { if (!ok) throw new MediaError(code, status); }
 function matchesId(x) { return typeof x === "string" && UUID.test(x); }
+function matchesArtist(x) { return typeof x === "string" && ARTIST_ID.test(x); }
 function ruleFor(kind, type, bytes) {
   const rule = Object.hasOwn(MEDIA_RULES, kind) ? MEDIA_RULES[kind] : null;
   ensure(rule && typeof type === "string" && Object.hasOwn(rule.types, type), "unsupported_media", 415);
@@ -50,13 +52,13 @@ function config(env, bucket) {
   };
 }
 function recordParts(record) {
-  ensure(record && matchesId(record.id) && matchesId(record.artistId), "invalid_media_record");
+  ensure(record && matchesId(record.id) && matchesArtist(record.artistId), "invalid_media_record");
   const ext = ruleFor(record.kind, record.contentType, record.bytes);
   return { ext, bucket: bucketFor(record.kind), source: stagingKey(record.id, ext) };
 }
 // A reservation must be persisted by the authenticated/rate-limited API before any URL is issued.
 export function createReservation({ artistId, kind, contentType, bytes }, now = Date.now()) {
-  ensure(matchesId(artistId), "invalid_artist");
+  ensure(matchesArtist(artistId), "invalid_artist");
   ruleFor(kind, contentType, bytes);
   ensure(Number.isSafeInteger(now), "invalid_time");
   return Object.freeze({ id: crypto.randomUUID(), artistId, kind, contentType, bytes,
