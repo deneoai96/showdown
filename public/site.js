@@ -90,4 +90,87 @@
   request();
 
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+
+  const form = $('#interest-form');
+  const fields = form.elements;
+  const fieldset = form.querySelector('fieldset');
+  const submitLabel = form.querySelector('button[type="submit"] span');
+  const status = $('#interest-status');
+  const success = $('#interest-success');
+  const checks = {
+    artist_name: input => input.value.trim() ? '' : 'Enter your artist name.',
+    city: input => input.value.trim() ? '' : 'Enter your city.',
+    email: input => input.validity.valid && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.value.trim())
+      ? '' : 'Enter a valid email address, such as dj@example.com.',
+    consent: input => input.checked ? '' : 'Tick the box to agree before registering.'
+  };
+  function validateField(input) {
+    const message = checks[input.name](input);
+    document.getElementById(input.getAttribute('aria-describedby')).textContent = message;
+    if(message) input.setAttribute('aria-invalid','true');
+    else input.removeAttribute('aria-invalid');
+    return !message;
+  }
+  for(const name of Object.keys(checks)) {
+    const input = fields.namedItem(name);
+    input.addEventListener('input',()=>{
+      if(input.hasAttribute('aria-invalid')) validateField(input);
+      if(!fieldset.disabled) status.textContent = '';
+    });
+  }
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(fieldset.disabled || form.hidden) return;
+    const invalid = Object.keys(checks).map(name=>fields.namedItem(name)).filter(input=>!validateField(input));
+    if(invalid.length) {
+      status.textContent = 'Check the highlighted fields before registering.';
+      invalid[0].focus();
+      return;
+    }
+    const data = {
+      artist_name:fields.artist_name.value.trim(),
+      email:fields.email.value.trim(),
+      city:fields.city.value.trim(),
+      consent:fields.consent.checked,
+      website:fields.website.value
+    };
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),12000);
+    fieldset.disabled = true;
+    form.setAttribute('aria-busy','true');
+    submitLabel.textContent = 'Registering…';
+    status.textContent = 'Sending your details…';
+    try {
+      const response = await fetch('/api/interest',{
+        method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
+        body:JSON.stringify(data),signal:controller.signal,redirect:'error'
+      });
+      if(response.status===429) {
+        status.textContent = 'Too many attempts. Please wait a few minutes and try again.';
+        return;
+      }
+      if(response.status===400 || response.status===422) {
+        status.textContent = 'Check your artist name, city and email address, then try again.';
+        return;
+      }
+      if(!response.ok || (await response.json())?.ok!==true) throw new Error('Unconfirmed');
+      form.reset();
+      form.hidden = true;
+      status.textContent = '';
+      success.hidden = false;
+      success.focus();
+    } catch {
+      status.textContent = controller.signal.aborted
+        ? 'The request timed out. Please check your connection and try again.'
+        : 'We couldn’t confirm your registration. Please try again.';
+    } finally {
+      clearTimeout(timeout);
+      fieldset.disabled = false;
+      form.removeAttribute('aria-busy');
+      submitLabel.textContent = 'Register interest';
+      const bottom = form.getBoundingClientRect().bottom;
+      if(!form.hidden && bottom > 72 && bottom <= innerHeight) status.scrollIntoView({block:'nearest'});
+    }
+  });
+  form.hidden = false;
 })();

@@ -16,6 +16,13 @@ const checks=[
   const html=await (await check('/')).text();
   assert(html.includes('SHOWDOWN Championship')&&html.includes('https://ra.co/events/2581346')&&html.includes('assets/championship.png'),'Unexpected homepage');
  }],
+ ['Interest form and read protection',async()=>{
+   const page=await (await check('/')).text();
+   assert(page.includes('id="interest-form"') && page.includes('href="#interest"'));
+   const response=await fetch(origin+'/api/interest',{signal:AbortSignal.timeout(9000),redirect:'manual'});
+   assert.equal(response.status,405);
+   assert.deepEqual(await response.json(),{ok:false});
+ }],
  ['Published event data',async()=>validate(await (await check('/event.json')).json())],
  ['Calendar and photography',async()=>{
   assert((await (await check('/showdown.ics')).text()).includes('BEGIN:VEVENT'));

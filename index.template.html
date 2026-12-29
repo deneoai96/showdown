@@ -30,7 +30,7 @@
 <header id="header">
  <a class="wordmark" href="#home" aria-label="Showdown Australia home">SHOWDOWN</a>
  <nav id="nav" aria-label="Main">
-  <a href="#event">Event</a><a href="#championship">Championship</a><a href="#faq">FAQ</a>
+  <a href="#event">Event</a><a href="#championship">Championship</a><a href="#interest">DJ interest</a><a href="#faq">FAQ</a>
  </nav>
  <div class="actions">
   <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
@@ -44,6 +44,7 @@
   <p class="present">Beatdown presents</p>
   <h1><span class="sr">SHOWDOWN Championship, Australian bass music DJ competition</span><img src="assets/championship.png" width="960" height="960" alt=""></h1>
  </div>
+ <a class="hero-interest" href="#interest">DJ at the next SHOWDOWN <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1v13m-6-6 6 6 6-6"/></svg></a>
  <div class="hero-base">
   <a href="#event" class="city">
    <span class="kicker"><b class="dot"></b><span id="edition">Next event</span></span>
@@ -86,12 +87,57 @@
   <a href="#faq" class="underline">Competition FAQ</a>
  </div>
 </section>
+<section class="interest section" id="interest" aria-labelledby="interest-title">
+ <div class="reveal">
+  <p class="kicker">DJ expressions of interest</p>
+  <h2 id="interest-title">Want to <br>play?</h2>
+  <p class="plain">Get entry updates for the next SHOWDOWN by email. You’ll still need to enter separately to compete.</p>
+ </div>
+ <div class="interest-panel">
+  <form id="interest-form" method="post" action="/api/interest" aria-labelledby="interest-title" novalidate hidden>
+   <fieldset>
+    <legend class="sr">Your DJ details</legend>
+    <div class="interest-fields">
+     <div class="interest-field">
+      <label for="artist-name">Artist name</label>
+      <input id="artist-name" name="artist_name" type="text" autocomplete="nickname" spellcheck="false" maxlength="80" aria-describedby="artist-error" required>
+      <p class="field-error" id="artist-error"></p>
+     </div>
+     <div class="interest-field">
+      <label for="artist-city">City</label>
+      <input id="artist-city" name="city" type="text" autocomplete="address-level2" maxlength="80" aria-describedby="city-error" required>
+      <p class="field-error" id="city-error"></p>
+     </div>
+     <div class="interest-field interest-email">
+      <label for="artist-email">Email address</label>
+      <input id="artist-email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" aria-describedby="email-error" required>
+      <p class="field-error" id="email-error"></p>
+     </div>
+    </div>
+    <div hidden aria-hidden="true"><label>Leave this field empty<input type="text" name="website" autocomplete="off" tabindex="-1"></label></div>
+    <label class="interest-consent"><input type="checkbox" name="consent" aria-describedby="consent-error" required>
+     <span>I agree to the SHOWDOWN organisers storing my details and emailing me only to confirm my interest and share entry updates for the next SHOWDOWN.</span>
+    </label>
+    <p class="field-error" id="consent-error"></p>
+    <button type="submit" class="btn"><span>Register interest</span><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></button>
+   </fieldset>
+  </form>
+  <p id="interest-status" role="status" aria-live="polite" aria-atomic="true"></p>
+  <div id="interest-success" tabindex="-1" role="status" hidden>
+   <svg aria-hidden="true" viewBox="0 0 44 44" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2"><circle cx="22" cy="22" r="20"/><path d="m12 22 7 7 13-14"/></svg>
+   <h3>Interest registered</h3>
+   <p>Thanks for putting your name down. Look out for a confirmation email and entry updates for the next SHOWDOWN.</p>
+  </div>
+  <noscript>Turn on JavaScript to register your interest.</noscript>
+  <p class="interest-removal">To have your details removed, email <a href="mailto:admin@showdownaus.com">admin@showdownaus.com</a>.</p>
+ </div>
+</section>
 <section class="faq section" id="faq">
  <div class="reveal"><p class="kicker">Event information</p><h2>FAQ</h2></div>
  <div class="questions reveal">
   <details><summary>What kind of music will I hear?</summary><p>Drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap. Each DJ brings their own selection.</p></details>
   <details><summary>How does voting work?</summary><p>A panel judges the live sets and the audience gets a vote. Check with the host on the night for instructions on casting your vote.</p></details>
-  <details><summary>Can I enter as a DJ?</summary><p>For entry news, follow <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Beatdown’s event listing</a>. This site is for event information and tickets only.</p></details>
+  <details><summary>Can I enter as a DJ?</summary><p><a href="#interest">Register your interest</a> to hear about entries for the next SHOWDOWN. For details about {{city}}, see <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Beatdown’s event listing</a>.</p></details>
   <details><summary>Where can I buy tickets?</summary><p>Visit <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Resident Advisor</a> for current ticket availability, prices and entry conditions. The event is for ages 18 and over.</p></details>
   <details><summary>When does the night finish?</summary><p>Doors open at {{starttime}} on {{date}}. The event is scheduled to finish at {{endtime}} on {{enddate}}, Melbourne time.</p></details>
  </div>

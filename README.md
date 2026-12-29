@@ -40,7 +40,17 @@ Joel supplied both versions of the SHOWDOWN crest. The main logo and the social 
 
 The only photograph is [Yvette de Wit’s crowd shot at Melt Festival](https://unsplash.com/photos/stage-light-front-of-audience-NYrVisodQ2M), published 3 August 2016 under the [Unsplash License](https://unsplash.com/license). The site displays the [original photograph at 1920px](https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?w=1920&q=85&fit=crop) in black and white using CSS. Keep imagery limited to supplied branding and documented real photography. Record the source and update the asset checks when changing a file.
 
-Ticket checkout stays on Resident Advisor. This release collects no entrant or voter details and does not access SubSecta production systems.
+Ticket checkout stays on Resident Advisor. No voter data, competition applications or SubSecta accounts are involved.
+
+## DJ expressions of interest
+
+The public link is [Register interest](https://showdownaus.com/#interest). A signup is for the next competition's entry updates only. No place is reserved. Artist name, city, canonical email, consent time and consent version are held in a private schema. Only the DJ's email goes to Resend. Reply and removal requests go to the organising team at admin@showdownaus.com. Remove the relevant private row on withdrawal. Review and clear the list when the next competition's entry updates finish.
+
+Deploy from the repository root with the Cloudflare Pages Git integration. The Pages Function under `functions/api/` handles just `POST /api/interest`. The local static server and standalone HTML preview show the page but cannot save entries. The production function accepts same-origin JSON from the main site and Pages fallback, with validation, a bot trap and limits on address-independent submission counts. The database sees a rotating network token, never the raw IP from the form.
+
+Follow [the private database setup](supabase/README.md) first. Add the two event feed settings above and encrypted production secrets `SHOWDOWN_INTEREST_KEY` and `RESEND_API_KEY` to Pages. The latter only needs sending permission for showdownaus.com. Set up the domain for sending only. Keep existing inbound routing and DNS independent of Resend.
+
+A committed signup succeeds even if sending is temporarily unavailable. Each address is registered once. The handler retries temporary email failures with the same Resend idempotency key. A repeated submission within 23 hours can retry an unacknowledged send after 60 seconds, up to three submission attempts. Check rows with null `sent_at` against Resend before any manual retry. A timestamp indicates provider acceptance, not inbox delivery. No further campaign runs automatically.
 
 ## References
 
