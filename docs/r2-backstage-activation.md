@@ -101,9 +101,12 @@ The combined release passed 54 website tests (includes 10 R2 mock tests),
 130 shared checks, the original PostgreSQL suite (26 operation types),
 41 new PostgreSQL/HTTP checks, the static build, and the compiled Pages Worker
 with both owner groups. All data and R2 responses are synthetic/mocked.
-The optional browser smoke requires a working browser binary; the initial
-local Chromium executable was unavailable. Do not represent any of these
-as live R2 PUT/conditional-copy/Range/Content-Length or production permission proof.
+The local Chromium executable was unavailable, so the browser smoke ran in
+an isolated checkout using installed Chrome on the 4070 Ti. Both desktop
+owner (1280px) and mobile artist (390px) passed the direct PUT, private
+preview, permission, and horizontal-overflow checks with mocked R2. Do not
+represent any of these as live R2 PUT/conditional-copy/Range/Content-Length
+or production permission proof.
 
 ## Before opening the event
 
