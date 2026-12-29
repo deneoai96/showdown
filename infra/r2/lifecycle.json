@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "expire-staging",
+      "enabled": true,
+      "conditions": {"prefix": "staging/"},
+      "deleteObjectsTransition": {"condition": {"type": "Age", "maxAge": 172800}}
+    }
+  ]
+}
