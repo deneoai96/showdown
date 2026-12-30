@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {arrange,release,sanitise} from '../public/admin/model.js';
-import {planRestore,planProfileRestore} from '../public/admin/restore.js';
+import {planRestore,planProfileRestore,restoreReviewBlocks} from '../public/admin/restore.js';
 
 function fixture(){
  const draft=sanitise({welcome:10,length:15,change:3,reset:10,awards:20,notice:'Published',
@@ -113,4 +113,26 @@ test('selected restoration of a moved link requires both affected artists and re
   const p=structuredClone(past);corrupt(p);assert.throws(()=>planProfileRestore(d,p,5));
  }
  assert.deepEqual(d,before);
+});
+
+test('historical profile restoration protects open reviews and replies while allowing independent fields',()=>{
+ const d=fixture(),[a,b,c]=d.artists,past=release(d,'lineup',5);
+ for(const artist of [a,b,c])artist.city='Private city';
+ const before=structuredClone(d),invites=[{artist:a.id},{artist:b.id,suggestion:{city:'Artist reply'}}];
+ assert.deepEqual(restoreReviewBlocks(d,invites),[
+  {id:a.id,name:a.name,reason:'Artist review link open'},
+  {id:b.id,name:b.name,reason:'Artist reply awaiting review'}
+ ]);
+ const plan=planProfileRestore(d,past,5,invites);
+ assert.equal(plan.rows.find(r=>r.id===a.id).reason,'Artist review link open');
+ assert.equal(plan.rows.find(r=>r.id===b.id).reason,'Artist reply awaiting review');
+ assert.equal(plan.rows.find(r=>r.id===c.id).reason,'');
+ for(const id of [a.id,b.id]){
+  assert.throws(()=>plan.apply([{id:c.id,key:'city'},{id,key:'city'}]),/Finish the artist review/);
+  assert.deepEqual(d,before);
+ }
+ const {next}=plan.apply([{id:c.id,key:'city'}]);
+ assert.deepEqual(next.artists.slice(0,2),before.artists.slice(0,2));
+ assert.equal(next.artists[2].city,'');assert.equal(next.artists[2].profileOK,false);
+ assert.throws(()=>restoreReviewBlocks(d,null),/review status is unavailable/);
 });
