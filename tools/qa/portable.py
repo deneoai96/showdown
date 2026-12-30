@@ -41,6 +41,22 @@ with sync_playwright() as p:
   g.check('[name=approveRelease]');g.click('[data-act=publishSelectedProfiles]')
   g.wait_for_selector('#feedResult[data-result=ok]')
   assert 'Portraits 1/1 verified' in g.inner_text('#feedResult')
+  # Edit one field privately then restore it from the simulated public history.
+  g.click('nav [data-val=artists]')
+  g.locator('#roster [data-act=edit]').first.click()
+  g.fill('[name=bio]','Private portable draft')
+  g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  g.click('nav [data-val=history]')
+  g.locator('[data-act=past]').first.click()
+  g.click('[data-act=restoreProfiles]')
+  assert 'Private portable draft' in g.inner_text('#profileRestore')
+  assert g.locator('[name=restoreField]:checked').count()==0
+  g.check('[name=restoreField][value$=":bio"]')
+  g.click('[data-act=confirmProfileRestore]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  g.locator('#roster [data-act=edit]').first.click()
+  assert g.input_value('[name=bio]')==''
+  assert not g.is_checked('[name=profileOK]') and g.is_checked('[name=photoOK]')
+  g.check('[name=profileOK]');g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
   g.click('nav [data-val=home]')
   g.click('[data-act=sample]')
   g.fill('[name=welcome]', '11')
@@ -67,7 +83,7 @@ with sync_playwright() as p:
    g.click('#leaveGuest')
    g.locator('#guestFrame:not([srcdoc])').wait_for(state='attached')
   assert not errors,errors
-  print('Passed offline release, guest details, artwork and repeated venue previews.',errors)
+  print('Passed offline release, selective profile restoration, guest details, artwork and repeated venue previews.',errors)
  except Exception as e:
   print(str(e),errors,g.locator('body').inner_text()[:500]);raise
  finally:b.close()
