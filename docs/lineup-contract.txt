@@ -1,0 +1,29 @@
+SHOWDOWN Melbourne guest API · schema 1
+
+GET https://showdownaus.com/api/lineup
+No authentication. JSON with Cache-Control private, no-store. A successful release contains schema (1), event ("melbourne-2027"), revision (monotonically increasing integer), publishedAt (UTC ISO 8601 with milliseconds), stage, notice (string, at most 280 characters) and artists. The only optional top-level properties are releasedRounds and eventWithdrawn.
+
+Stage       Artists   What each guest may see
+hidden         0      Empty notice. No portraits.
+lineup        25      Stable id, name and optional approved profile fields.
+rounds        25      Same fields plus round only for acts in released groups.
+times         25      Same fields plus round, start and end for every artist.
+
+For rounds, releasedRounds may be a non-empty array of distinct integers from 1 through 5. Its absence on a rounds release means all five groups are announced. Each announced group has exactly five artists. Other artists omit round altogether. For example, [1,3] gives 10 assigned artists and 15 without a public assignment. Never infer a group, reveal an unpublished slot or filter out the remaining names by default. Other stages omit releasedRounds. Only times has timestamps. All time instants are UTC ISO 8601 strings with milliseconds, displayed in Australia/Melbourne, including the rollover to Sunday. Validate the venue window, all five groups, increasing group order and no overlap.
+
+IDs are stable opaque strings matching [a-z0-9-]{1,64}. Melbourne retains its 25 UUIDs from data/melbourne-2027.json. Use id as identity across corrections and swaps. Name is required. Optional approved fields are genres, city, bio, listen, photo, credit, instagram, soundcloud, spotify and website. Photos use https://showdownaus.com/api/portrait?id= followed by a 64-character lowercase hexadecimal ID. Accept only allowed HTTPS links. If the website URL cannot be validated by a native client, omit the link. Share https://showdownaus.com/lineup/?artist= followed by the encoded id. No private notes, staff identity, permissions, votes, review links or inbox details are public.
+
+An explicit hidden release removes guest data. With eventWithdrawn true, also suppress the event and checkout until both sources reverify. This flag is legal only on hidden. A temporary event withdrawal can restore the same revision. Never replace a newer revision with an older one. A failed origin or malformed feed is an unavailable guide, distinct from an explicit withdrawal. Preserve independent guest features. See the platform guides for expiry and retry behaviour.
+
+Recovery rules for both guest views
+
+Keep the highest verified revision while the view is open, even after the cards are cleared. If a hidden release arrives while the event check fails, remember its revision. A lineup withdrawal requires a newer public revision before cards can return. A temporary event withdrawal can restore the same public revision once both reads succeed. Keep checkout unavailable after an event withdrawal until both sources agree again. An isolated lineup failure does not disable an independently confirmed event that has not been withdrawn.
+
+A malformed event query or publication is an HTTP 503 with no-store. Never treat this as an empty desk or a confirmed withdrawal. After a rehearsal build, run python tools/qa/withdrawal.py with Playwright and Chromium to exercise these transitions using intercepted fixtures. The compiled Pages test also injects errors into disposable PostgreSQL and simulated event responses.
+
+GET https://showdownaus.com/lineup.json
+Existing homepage compatibility projection. Contains schema_version (1), slug, revision, published and artists, each with id, display_name and optional approved instagram_url and soundcloud_url in poster order. Revision 4 is the initial public state with 25 Instagram and 16 SoundCloud links. Guest cards use instagram and soundcloud for the same destinations. A hidden release returns published false and zero artists. Existing /#dj-<id> links and local favourites continue to use the original IDs.
+
+The poster response carries X-Showdown-Event-Withdrawn: true only when the event query confirms the entire listing is unpublished. The JSON stays unchanged. The homepage accepts this signal only on a valid matching empty unpublished poster. It then retires tickets, calendar, directions and profiles for that tab, preserves the interest form and offers Check again to reload. A hidden lineup without that header keeps event details available and requires a newer revision to show artists again. A failed request cannot confirm a withdrawal.
+
+For the offline homepage check, build with node scripts/build.mjs --rehearsal and run node tools/qa/worker.mjs --homepage with the PostgreSQL and browser tools from the Melbourne guide. The test replays public responses from the compiled worker in Chromium. Do not copy a static lineup.json into dist.

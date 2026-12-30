@@ -55,3 +55,20 @@ test('ticket origin, valid dates, round counts and calendar safety are enforced'
  for (const data of [{ticket_url:'https://ra.co.other.test/events/2581346'},{starts_at:'invalid'},{ends_at:melbourne.starts_at},{round_count:0},{round_count:6},{venue:'test\nX:'},{city:'Melbourne\u2014Victoria'}])
    assert.throws(()=>validate({...melbourne,...data}));
 });
+
+test('calendar folds long locations on UTF-8 boundaries and preserves one escaped event',()=>{
+  const venue='Fixture, '+ '\u{1f3b5}'.repeat(30);
+  const address='A; B\\C, '+ '\u00e9'.repeat(90);
+  const body=calendar(validate({...melbourne,venue,address}));
+  const lines=body.split('\r\n');
+  assert.ok(lines.some(line=>line.startsWith(' ')));
+  for(const line of lines) {
+    assert.ok(Buffer.byteLength(line)<=75);
+    assert.equal(Buffer.from(line).toString(),line);
+  }
+  const unfolded=body.replaceAll('\r\n ','');
+  assert.ok(unfolded.includes('LOCATION:Fixture\\, '+ '\u{1f3b5}'.repeat(30)+'\\, A\\; B\\\\C\\, '+ '\u00e9'.repeat(90)+'\r\n'));
+  assert.ok(unfolded.includes('UID:melbourne-2027@showdownaus.com\r\n'));
+  assert.ok(unfolded.includes('URL:https://ra.co/events/2581346\r\n'));
+  assert.equal(unfolded.match(/BEGIN:VEVENT/g).length,1);
+});

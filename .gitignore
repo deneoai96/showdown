@@ -8,3 +8,5 @@ supabase/.temp/
 .DS_Store
 *.log
 Showdown-Preview.html
+SHOWDOWN-Rehearsal.html
+__pycache__/

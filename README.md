@@ -2,9 +2,13 @@
 
 The public event site for Beatdown's [Melbourne championship](https://ra.co/events/2581346). The production target is [showdownaus.com](https://showdownaus.com) and the intended repository is [deneoai96/showdown](https://github.com/deneoai96/showdown).
 
+## Backstage
+
+Start with [the Melbourne guide](docs/melbourne.md) for Joel and Dene. Run `npm run rehearse` to try the private roster, artist check, individual round announcements, set times and public views locally. The [release contract](docs/lineup-contract.txt) also drives the [iPhone and Android apps](NATIVE.md).
+
 ## Build
 
-Use Node.js 22 or 24. The website has no package dependencies.
+Use Node.js 22.13 or newer. The website has no package dependencies.
 
 ```sh
 npm ci
@@ -13,7 +17,7 @@ npm run build
 npm start
 ```
 
-Open http://127.0.0.1:4173/ for the local build. To make a portable, one-file copy after building, run `npm run preview:file`. The writable source is in `index.template.html`, `public/` and `scripts/`. Only `dist/` goes to the web server.
+Open http://127.0.0.1:4173/ for the local build. To make a portable, one-file copy after building, run `npm run preview:file`. The writable source is in `index.template.html`, `public/` and `scripts/`. Cloudflare Pages serves `dist/` and compiles the repository’s `functions/` separately. The preview command makes a static homepage. Run `node tools/portable.mjs` for the interactive Backstage rehearsal.
 
 ## Event information
 
@@ -42,21 +46,15 @@ The local street illustration in `data/qqq-st-park.svg` uses [© OpenStreetMap c
 
 ## Melbourne lineup
 
-The [public lineup](https://showdownaus.com/#lineup) and [lineup feed](https://showdownaus.com/lineup.json) come from `data/melbourne-2027.json`. This file contains only names and artist profile links approved for public release. Store no private details or draft assignments in this repository. Run `npm test` and `npm run build` before publishing, then `npm run check:live` after deployment to compare both public origins with the release.
+The [homepage roster](https://showdownaus.com/#lineup) follows the original poster order. Each name opens its [artist profile](https://showdownaus.com/lineup/) with any approved details, round and set time. Existing `/#dj-<id>` links still locate the artist on the homepage. New shares use `/lineup/?artist=<id>`. Both views share the same browser bookmarks under `showdown.saved.melbourne-2027`, using the original `dj-<id>` values. A bookmark has no effect on voting.
 
-Clients can fetch `/lineup.json` separately from `/event.json`. Require `schema_version` 1, a matching event `slug`, `published` true, a positive integer `revision` and an `artists` array matching the event's contestant count. Each entry has a stable UUID `id` and a `display_name`. Link to a DJ with `https://showdownaus.com/#dj-<id>`. Array order follows the poster. It conveys no set time, round or ranking. If the feed is unavailable, keep the main event information accessible.
+The build validates `data/melbourne-2027.json` as the approved initial roster. Runtime publication is controlled by Backstage. The homepage fetches `/lineup.json`, and the full showcase reads `/api/lineup`. Artist names are never copied into the generated homepage or a static lineup file. A static preview without the Functions cannot display the roster. It still shows the event details and interest form. Use the integrated rehearsal server to check the roster.
 
-From revision 2, artist entries can also include `instagram_url` and `soundcloud_url`. Each is optional. Only publish a direct public artist profile on `https://www.instagram.com/<handle>/` or `https://soundcloud.com/<handle>`. Check linked mixes against the actual uploader. Remove tracking parameters and omit unconfirmed or revoked destinations. Clients should hide missing actions and keep the artist visible. The site uses plain external links without loading third-party widgets.
-
-Keep IDs through spelling or order changes, allocate a new ID to a replacement artist, and increment the revision for each release. Update the poster test alongside an approved lineup change. Republish the site to make corrections effective. The web page stores bookmarks in the visitor's browser only. Saving a DJ has no effect on voting.
+The compatibility feed keeps `schema_version` 1, a matching event `slug`, boolean `published`, an integer `revision` and an `artists` array. An active release has 25 stable UUIDs and display names plus the approved optional instagram_url and soundcloud_url fields. Revision 4 starts with 25 Instagram and 16 SoundCloud profiles. Use only public, direct artist pages. Leave uncertain links blank and remove tracking parameters and revoked destinations. The site uses external links without loading third-party widgets. Explicit withdrawal returns `published:false` with an empty array. A failed check clears the displayed roster and offers a retry. No artist data is retained locally beyond bookmark identifiers. Run `npm run check:live` after deployment to check the homepage and release agreement on both origins.
 
 ## Production release
 
-1. Push the reviewed files to main in the intended repository. For a fresh empty remote, the archive includes all source files needed for the first commit. Confirm the correct GitHub account has write permission. Avoid force-pushing over work added by others.
-2. Use a commercial-eligible hosting plan for the ticketed event. On Vercel, import the repository with the Other preset using the supplied `vercel.json`. On Cloudflare Pages, use Git integration, `npm run build` and output directory `dist`. Use a single production origin. Test the preview before routing traffic.
-3. Add showdownaus.com to Cloudflare and compare the proposed records to the complete Namecheap zone. Check for active forwarding aliases first. Namecheap's free mail forwarding depends on its DNS service, so active aliases need a replacement routing plan and mail testing. Keep unrelated records. Check DNSSEC status and follow Cloudflare's handover procedure if a DS record is present.
-4. For Vercel, add the apex and www to the project. Use the exact dashboard-provided records with Cloudflare set to DNS only. For Pages, add the domains from the Pages project and configure a permanent www-to-apex redirect preserving path and query. Replace the parking configuration only once the new target is ready.
-5. Enter only the assigned Cloudflare nameservers for this zone in Namecheap. Verify delegation, certificate issuance, mail, and the canonical redirect. Run `npm run check:live` from a network with DNS access. This read-only smoke test checks the real target and is expected to report pending before launch.
+Use the existing Cloudflare Pages project. Follow the [deployment and recovery checklist](docs/melbourne.md) before changing production. This release uses [Supabase for Backstage](docs/supabase-deploy.md), with a dedicated server secret and private schema. Retain the existing event, email and DJ interest configuration. The website and native builds have separate release processes.
 
 ## Assets and scope
 
@@ -70,7 +68,7 @@ Ticket checkout stays on Resident Advisor. No voter data, competition applicatio
 
 The public link is [Register interest](https://showdownaus.com/#interest). A signup is for the next competition's entry updates only. No place is reserved. Artist name, city, canonical email, consent time and consent version are held in a private schema. Only the DJ's email goes to Resend. Reply and removal requests go to the organising team at admin@showdownaus.com. Remove the relevant private row on withdrawal. Review and clear the list when the next competition's entry updates finish.
 
-Deploy from the repository root with the Cloudflare Pages Git integration. The Pages Function under `functions/api/` handles just `POST /api/interest`. The local static server and standalone HTML preview show the page but cannot save entries. The production function accepts same-origin JSON from the main site and Pages fallback, with validation, a bot trap and limits on address-independent submission counts. The database sees a rotating network token, never the raw IP from the form.
+Deploy from the repository root with the Cloudflare Pages Git integration. The interest function in `functions/api/interest.js` handles `POST /api/interest`. The local static server and standalone HTML preview show the page but cannot save entries. The production function accepts same-origin JSON from the main site and Pages fallback, with validation, a bot trap and limits on address-independent submission counts. The database sees a rotating network token, never the raw IP from the form.
 
 Follow [the private database setup](supabase/README.md) first. Add the two event feed settings above and encrypted production secrets `SHOWDOWN_INTEREST_KEY` and `RESEND_API_KEY` to Pages. The latter only needs sending permission for showdownaus.com. Set up the domain for sending only. Keep existing inbound routing and DNS independent of Resend.
 

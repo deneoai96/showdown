@@ -1,0 +1,200 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handle} from '../backstage/server.js';
+import {database} from '../tools/local-db.mjs';
+import {arrange} from '../public/admin/model.js';
+import {ids,initialRevision} from '../backstage/seed.js';
+import original from '../data/melbourne-2027.json' with {type:'json'};
+import {owners} from '../backstage/owners.js';
+import {createHash} from 'node:crypto';
+const site='https://showdownaus.com';
+function env(){
+ const db=database();let sent=[],visible=true;
+ const ctx={send:async(email,code)=>sent.push({email,code}),listed:async()=>visible};
+ const get=async(path='/api/lineup')=>handle(new Request(site+path),db,ctx);
+ async function post(action,fields={},cookie='',origin=site){
+  const res=await handle(new Request(site+'/api/backstage',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({...fields,action})}),db,ctx);
+  const data=await res.json();
+  return {status:res.status,data,cookie:res.headers.get('set-cookie')?.split(';')[0]||''};
+ }
+ async function login(actor='Dene'){
+  const email=actor+'@example.invalid';
+  owners.set(createHash('sha256').update(email.toLowerCase()).digest('hex'),actor);
+  const request=await post('login',{email});
+  const challenge=request.cookie,code=sent.at(-1).code;
+  const verified=await post('verify',{code},challenge);
+  assert.equal(verified.status,200);const session=verified.cookie;
+  return {session,challenge,code,call:(action,data)=>post(action,data,session)};
+ }
+ return {db,post,get,sent,login,withdraw(){visible=false}};
+}
+test('unknown login, browser binding, single use, origin, logout and lockout',async()=>{
+ const e=env();assert.equal((await e.post('load')).status,401);
+ await e.post('login',{email:'fiction@example.invalid'});assert.equal(e.sent.length,0);
+ const a=await e.login();assert.equal((await e.post('verify',{code:a.code},a.challenge)).status,401);
+ assert.equal((await e.post('load',{},a.session,'https://example.invalid')).status,403);
+ assert.equal((await a.call('load')).data.actor,'Dene');
+ const b=await e.post('login',{email:'dene@example.invalid'});
+ const code=e.sent.at(-1).code;assert.equal((await e.post('verify',{code},a.challenge)).status,401);
+ for(let i=0;i<5;i++)assert.equal((await e.post('verify',{code:'00000000'},b.cookie)).status,401);
+ assert.equal((await e.post('verify',{code},b.cookie)).status,401);
+ await a.call('logout');assert.equal((await a.call('load')).status,401);
+});
+test('save, optimistic conflict, public releases, withdrawal, history, venue date rollover',async()=>{
+ const e=env(),a=await e.login(),b=await e.login('Joel');
+ assert.equal((await (await e.get()).json()).stage,'lineup');
+ const d=(await a.call('load')).data.draft;d.artists.forEach((x,i)=>{x.round=Math.floor(i/5)+1;x.notes='SECRET';x.city='private';x.profileOK=false});
+ d.artists=arrange(d).artists;
+ const save=await a.call('save',{draft:d,version:0});assert.equal(save.status,200);
+ assert.equal((await b.call('save',{draft:d,version:0})).status,409);
+ for(const [i,stage] of ['lineup','rounds','times','hidden'].entries()){
+  const p=await b.call('publish',{stage,version:i+1});assert.equal(p.status,200);
+  const feed=await (await e.get()).json();assert.equal(feed.stage,stage);assert.equal(feed.revision,i+1+initialRevision);
+  assert.doesNotMatch(JSON.stringify(feed),/SECRET|private|Joel|Dene/);
+  if(stage==='times')assert.equal(feed.artists[21].end,'2027-01-23T13:11:00.000Z');
+  if(stage==='lineup')assert.ok(!Object.hasOwn(feed.artists[0],'round'));
+  if(stage!=='times')assert.ok(!JSON.stringify(feed).includes('"start"'));
+ }
+ assert.equal((await a.call('past',{revision:initialRevision+3})).data.stage,'times');
+ assert.equal((await a.call('load')).data.history.length,5);
+ await b.call('publish',{version:5,stage:'lineup'});e.withdraw();
+ assert.equal((await (await e.get()).json()).stage,'hidden');
+});
+test('artist invitation is scoped, single-use, no notes or auto-publication',async()=>{
+ const e=env(),a=await e.login();const artist=ids[0];
+ const created=await a.call('invite',{artist,version:0});const token=created.data.secret;
+ assert.equal(token.length,64);
+ const r=await e.post('artistRead',{token});assert.equal(r.data.profile.name,'BASSBREWER');assert.equal(r.data.profile.notes,undefined);
+ const fields={token,profile:{name:'Updated',notes:'leak',profileOK:true,round:4},approve:true};
+ assert.equal((await e.post('artistSubmit',fields)).status,200);
+ assert.equal((await e.post('artistSubmit',fields)).status,403);
+ const change=await a.call('accept',{artist,version:2});
+ const dj=change.data.draft.artists[0];assert.equal(dj.name,'Updated');assert.equal(dj.profileOK,false);assert.equal(dj.round,undefined);
+ assert.equal(change.data.published.artists[0].name,'BASSBREWER');
+});
+test('photos cannot be read until separately released and disappear on withdrawal',async()=>{
+ const e=env(),a=await e.login(),d=(await a.call('load')).data.draft;
+ const pic=await a.call('upload',{jpeg:'/9j/2Q=='});assert.equal(pic.status,200);
+ const id=pic.data.id,path='/api/portrait?id='+id;
+ Object.assign(d.artists[0],{photo:id,photoOK:true,profileOK:true});
+ await a.call('save',{draft:d,version:0});assert.equal((await e.get(path)).status,404);
+ await a.call('publish',{stage:'lineup',version:1});assert.equal((await e.get(path)).status,200);
+ await a.call('publish',{stage:'hidden',version:2});assert.equal((await e.get(path)).status,404);
+});
+test('unread reply survives link expiry and cannot silently replace an edit', async()=>{
+ const e=env(),admin=await e.login(),artist=ids[0];
+ const response=await admin.call('invite',{artist,version:0}),token=response.data.secret;
+ const draft=response.data.draft;draft.artists[0].city='Brisbane';
+ await admin.call('save',{draft,version:1});
+ const artistForm=await e.post('artistRead',{token});assert.equal(artistForm.data.profile.city,'');
+ await e.post('artistSubmit',{token,profile:{name:'Different alias',city:'Melbourne'},approve:true});
+ e.db.sqlite.exec('UPDATE invites SET expires=0');
+ const after=(await admin.call('load')).data;
+ assert.equal(after.invites[0].changed,true);assert.equal(after.version,3);
+ assert.equal((await admin.call('invite',{artist,version:after.version})).status,409);
+ assert.equal((await admin.call('accept',{artist,version:after.version})).status,422);
+ const accepted=await admin.call('accept',{artist,version:after.version,acceptChanged:true});
+ assert.equal(accepted.data.draft.artists[0].nameOK,false);assert.equal(accepted.data.invites.length,0);
+});
+test('unpublished event removes the guide while network errors are separate and recoverable',async()=>{
+ const e=env(),a=await e.login();await a.call('publish',{stage:'lineup',version:0});
+ const req=()=>new Request(site+'/api/lineup');
+ const failed=await handle(req(),e.db,{listed:async()=>{throw Error('offline')}});assert.equal(failed.status,503);
+ const hidden=await (await handle(req(),e.db,{listed:async()=>false})).json();
+ assert.equal(hidden.eventWithdrawn,true);assert.equal(hidden.notice,'');assert.deepEqual(hidden.artists,[]);
+ assert.equal((await (await e.get()).json()).artists.length,25);
+});
+test('existing poster order, stable public IDs and privacy continue through a withdrawal',async()=>{
+ const e=env(),a=await e.login();
+ const current=await (await e.get('/lineup.json')).json();assert.deepEqual(current.artists.map(a=>a.id),ids);
+ assert.deepEqual(current,original);
+ await a.call('publish',{stage:'hidden',version:0});
+ const hidden=await (await e.get('/lineup.json')).json();
+ assert.equal(hidden.published,false);assert.equal(hidden.artists.length,0);
+});
+test('owners can reveal one or several complete groups without publishing other assignments',async()=>{
+ const e=env(),admin=await e.login(),d=(await admin.call('load')).data.draft;
+ d.artists.forEach((a,i)=>{if(i<17)a.round=Math.floor(i/5)+1; a.notes='PRIVATE ASSIGNMENT'});
+ await admin.call('save',{draft:d,version:0});
+ for(const releasedRounds of [[],[2,2],[1,2,3,4,5,6],['2'],[4],[5],true,null,{}]){
+  const r=await admin.call('publish',{stage:'rounds',version:1,releasedRounds});
+  assert.equal(r.status,422);
+ }
+ for(const stage of ['times','lineup','hidden'])assert.equal((await admin.call('publish',{stage,version:1,releasedRounds:[1]})).status,422);
+ for(const [i,groups] of [[0,[3]],[1,[3,1]],[2,[1]]]){
+  const x=await admin.call('publish',{stage:'rounds',version:1+i,releasedRounds:groups});
+  assert.equal(x.status,200);
+  const feed=await (await e.get()).json();
+  assert.deepEqual(feed.releasedRounds,[...groups].sort());
+  assert.equal(feed.artists.length,25);
+  assert.equal(feed.artists.filter(a=>a.round).length,5*groups.length);
+  for(const dj of feed.artists){
+   const round=d.artists.find(a=>a.id===dj.id).round;
+   assert.deepEqual(Object.keys(dj).filter(k=>!['instagram','soundcloud'].includes(k)).sort(),groups.includes(round)?['id','name','round']:['id','name']);
+   if(groups.includes(round))assert.equal(dj.round,round);
+  }
+  assert.doesNotMatch(JSON.stringify(feed),/PRIVATE ASSIGNMENT/);
+  assert.deepEqual((await (await e.get('/lineup.json')).json()).artists.map(a=>a.id),ids);
+ }
+});
+test('a two slot correction affects exactly two public artists and keeps their identities intact',async()=>{
+ const e=env(),admin=await e.login(),d=(await admin.call('load')).data.draft;
+ d.artists.forEach((a,i)=>{a.round=Math.floor(i/5)+1});
+ d.artists=arrange(d).artists;
+ await admin.call('save',{draft:d,version:0});
+ await admin.call('publish',{stage:'times',version:1});
+ const old=await (await e.get()).json();
+ const [a,b]=[d.artists[0],d.artists[21]];
+ for(const field of ['start','end','round'])[a[field],b[field]]=[b[field],a[field]];
+ await admin.call('save',{draft:d,version:2});
+ assert.deepEqual(await (await e.get()).json(),old);
+ await admin.call('publish',{stage:'times',version:3});
+ const next=await (await e.get()).json();
+ const before=new Map(old.artists.map(row=>[row.id,row]));
+ const changed=next.artists.filter(dj=>JSON.stringify(dj)!==JSON.stringify(before.get(dj.id)));
+ assert.equal(changed.length,2);assert.deepEqual(changed.map(a=>a.id),[b.id,a.id]);
+ assert.equal(changed[1].end,'2027-01-23T13:11:00.000Z');
+ for(const dj of changed)assert.equal(before.get(dj.id).name,dj.name);
+});
+test('the current approved profile release matches both guest feeds and honours withdrawal of links', async()=>{
+ const e=env(),a=await e.login(),state=(await a.call('load')).data;
+ const feed=await (await e.get()).json();
+ assert.deepEqual((await (await e.get('/lineup.json')).json()),original);
+ assert.deepEqual((await a.call('past',{revision:original.revision})).data,feed);
+ assert.equal(feed.artists.filter(dj=>dj.instagram).length,25);
+ assert.equal(feed.artists.filter(dj=>dj.soundcloud).length,16);
+ for(const row of original.artists){
+  const dj=feed.artists.find(x=>x.id===row.id);
+  assert.equal(dj.instagram,row.instagram_url);assert.equal(dj.soundcloud,row.soundcloud_url);
+  assert.equal(dj.round,undefined);assert.equal(dj.start,undefined);
+ }
+ const draft=state.draft;
+ const dj=draft.artists.find(x=>x.instagram&&x.soundcloud);dj.profileOK=false;
+ await a.call('save',{draft,version:0});
+ assert.deepEqual(await (await e.get('/lineup.json')).json(),original);
+ await a.call('publish',{stage:'lineup',version:1});
+ const next=await (await e.get('/lineup.json')).json();
+ assert.deepEqual(next.artists.find(x=>x.id===dj.id),{id:dj.id,display_name:dj.name});
+ assert.equal((await (await e.get()).json()).artists.find(x=>x.id===dj.id).instagram,undefined);
+});
+
+test('the compatibility poster signals event withdrawal even with the lineup already hidden',async()=>{
+ const e=env(),admin=await e.login();
+ const header='x-showdown-event-withdrawn';
+ const poster=()=>e.get('/lineup.json');
+ const initial=await poster();
+ assert.equal(initial.headers.get(header),null);
+ assert.deepEqual(await initial.json(),original);
+ await admin.call('publish',{stage:'hidden',version:0});
+ const hidden=await poster();
+ assert.equal(hidden.headers.get(header),null);
+ const body=await hidden.json();
+ assert.equal(body.published,false);
+ assert.deepEqual(body.artists,[]);
+ e.withdraw();
+ const retired=await poster();
+ assert.equal(retired.headers.get(header),'true');
+ assert.match(retired.headers.get('cache-control'),/no-store/);
+ assert.deepEqual(await retired.json(),body);
+ assert.equal((await (await e.get()).json()).eventWithdrawn,true);
+});
