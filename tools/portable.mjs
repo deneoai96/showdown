@@ -65,7 +65,9 @@ const fetch=async path=>{
  return Response.json(path==='/event.json'?${event}:path==='/lineup.json'?expectedPoster(demo.published):demo.published);
 };
 const decoding=(()=>{${decoder}
- return {readPublicRelease,profileLink,site}})();
+ return {readPublicRelease,profileLink,site,decodeLineup}})();
+const {planRestore,planProfileRestore}=(()=>{const {decodeLineup}=decoding;${js('admin/restore.js')}
+ return {planRestore,planProfileRestore}})();
 const studio=(()=>{const {readPublicRelease,profileLink,site}=decoding;${studio.replace('image(url.pathname + url.search)','image(offlineImage(dj.photo))')}
  return studio;})();
 const frames=${safe(frames)};
