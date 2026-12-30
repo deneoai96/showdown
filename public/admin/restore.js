@@ -6,6 +6,16 @@ const minute=t=>(Date.parse(t)-Date.parse(venue.starts_at))/60000;
 const approvals=['nameOK','profileOK','photoOK'];
 const profileFields=[...Object.keys(fields),'photo'];
 
+// The review link and any submitted reply are for the current profile.
+// Historical values must not silently replace that profile under review.
+export function restoreReviewBlocks(draft,invites){
+ if(!Array.isArray(invites))throw Error('Artist review status is unavailable. Refresh Backstage.');
+ const open=new Map(invites.map(i=>[i.artist,i]));
+ return draft.artists.filter(a=>open.has(a.id)).map(a=>({
+  id:a.id,name:a.name,reason:open.get(a.id).suggestion?'Artist reply awaiting review':'Artist review link open'
+ }));
+}
+
 // A published release contains no notes, owner assignments, locks or approvals.
 // Only a timed release knows the running order. Other releases are alphabetical.
 export function planRestore(draft,raw,revision){
@@ -50,13 +60,14 @@ export function planRestore(draft,raw,revision){
 
 // Copy only explicit profile choices from a validated public revision. Never
 // restore an artist's identity, private fields, schedule or unrelated approvals.
-export function planProfileRestore(draft,raw,revision){
+export function planProfileRestore(draft,raw,revision,invites=[]){
  const original=sanitise(draft),historical=planRestore(original,raw,revision);
  if(!historical)return null;
+ const blocked=new Map(restoreReviewBlocks(original,invites).map(r=>[r.id,r.reason]));
  const past=new Map(historical.next.artists.map(a=>[a.id,a]));
  const keys=[...Object.keys(fields).filter(k=>k!=='name'&&k!=='credit'),'portrait'];
  const value=(a,key)=>key==='portrait'?{photo:a.photo,credit:a.credit}:a[key];
- const rows=original.artists.map(a=>({id:a.id,name:a.name,changes:keys.map(key=>({
+ const rows=original.artists.map(a=>({id:a.id,name:a.name,reason:blocked.get(a.id)||'',changes:keys.map(key=>({
   key,from:value(a,key),to:value(past.get(a.id),key)
  })).filter(c=>JSON.stringify(c.from)!==JSON.stringify(c.to))})).filter(r=>r.changes.length);
  const choicesById=new Map(rows.flatMap(r=>r.changes.map(c=>[r.id+':'+c.key,c])));
@@ -69,6 +80,7 @@ export function planProfileRestore(draft,raw,revision){
    if(!choice||typeof choice!=='object'||Object.keys(choice).length!==2||!Object.hasOwn(choice,'id')||!Object.hasOwn(choice,'key')||typeof choice.id!=='string'||typeof choice.key!=='string')throw Error('Check the profile restore selections.');
    const {id,key}=choice,token=id+':'+key,c=choicesById.get(token);
    if(!c||seen.has(token))throw Error('Check the profile restore selections.');
+   if(blocked.has(id))throw Error('Finish the artist review before restoring '+byId.get(id).name+'.');
    seen.add(token);artists.add(id);
    const a=byId.get(id);
    if(a.profileOK)profileApprovals++;
