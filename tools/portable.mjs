@@ -66,8 +66,8 @@ const fetch=async path=>{
 };
 const decoding=(()=>{${decoder}
  return {readPublicRelease,profileLink,site,decodeLineup}})();
-const {planRestore,planProfileRestore}=(()=>{const {decodeLineup}=decoding;${js('admin/restore.js')}
- return {planRestore,planProfileRestore}})();
+const {planRestore,planProfileRestore,restoreReviewBlocks}=(()=>{const {decodeLineup}=decoding;${js('admin/restore.js')}
+ return {planRestore,planProfileRestore,restoreReviewBlocks}})();
 const studio=(()=>{const {readPublicRelease,profileLink,site}=decoding;${studio.replace('image(url.pathname + url.search)','image(offlineImage(dj.photo))')}
  return studio;})();
 const frames=${safe(frames)};

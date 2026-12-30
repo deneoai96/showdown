@@ -96,6 +96,24 @@ try:
             assert not writes and not page.locator('[data-act=save]').count()
             click('past')
             click('restore')
+            # A remote update with the same local tab state must be rejected.
+            # Simulate a newly submitted reply after reviewing the whole release.
+            def reply_arrived(route):
+                if route.request.post_data_json['action'] == 'load':
+                    result = route.fetch()
+                    latest = result.json()
+                    latest['invites'].append({'artist': expected[0], 'suggestion': {'city': 'Synthetic reply'}})
+                    route.fulfill(response=result, json=latest)
+                else:
+                    route.continue_()
+            page.route(site + '/api/backstage', reply_arrived)
+            click('confirmRestore')
+            page.get_by_text('The saved draft or artist reviews changed.', exact=False).wait_for()
+            assert not writes and not page.locator('[data-act=save]').count()
+            page.unroute(site + '/api/backstage', reply_arrived)
+            click('close')
+            click('past')
+            click('restore')
             click('confirmRestore')
             page.wait_for_selector('[data-act=save]')
             assert not writes and post('load')['draft'] == draft
