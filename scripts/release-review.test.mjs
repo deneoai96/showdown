@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {release,sanitise} from '../public/admin/model.js';
-import {linkReview,verifyPublicFeeds,expectedPoster} from '../public/admin/release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,expectedPoster} from '../public/admin/release-review.js';
 
 function fixture(){
  return sanitise({notice:'',change:3,reset:10,welcome:10,awards:20,length:15,
@@ -49,6 +49,60 @@ test('a reorder needs no link review and withdrawal keeps its separate confirmat
  const restoring=linkReview(hidden,record);
  assert.equal(restoring.added,41);
  assert.equal(restoring.confirm,false);
+});
+
+test('review compares exact public profiles, including portrait/credit removals and renamed stable IDs',()=>{
+ const d=fixture();
+ Object.assign(d.artists[0],{bio:'Public bio',city:'Public city',photo:'a'.repeat(64),credit:'Public credit',photoOK:true});
+ Object.assign(d.artists[1],{bio:'Old bio',genres:'Old genre',photo:'b'.repeat(64),credit:'Old credit',photoOK:true});
+ const before=project(sanitise(d));
+ Object.assign(d.artists[0],{profileOK:false,bio:'Private draft bio',photo:'c'.repeat(64),credit:'Private credit',notes:'Private notes'});
+ Object.assign(d.artists[1],{name:'New name',bio:'New bio',genres:'',listen:'New listening guide',photo:'d'.repeat(64),credit:'New credit'});
+ Object.assign(d.artists[2],{bio:'Added bio',photo:'e'.repeat(64),credit:'Added credit',photoOK:false});
+ const next=project(sanitise(d));
+ const plan=profileReview(before,next);
+ assert.deepEqual([plan.added,plan.replaced,plan.removed,plan.confirm],[2,4,5,true]);
+ assert.equal(plan.artists.length,3);
+ const dropped=plan.artists.find(a=>a.id==='test-0');
+ assert.deepEqual(dropped.changes,[
+  {field:'city',from:'Public city',to:''},{field:'bio',from:'Public bio',to:''},
+  {field:'photo',from:'https://showdownaus.com/api/portrait?id='+'a'.repeat(64),to:''},
+  {field:'credit',from:'Public credit',to:''}
+ ]);
+ const renamed=plan.artists.find(a=>a.id==='test-1');
+ assert.equal(renamed.name,'New name');
+ assert.deepEqual(renamed.changes.find(x=>x.field==='name'),{field:'name',from:'Fixture 1',to:'New name'});
+ assert.doesNotMatch(JSON.stringify(plan),/Private|confidential|c{64}|e{64}|Added credit|instagram|soundcloud|notes/);
+ assert.deepEqual(profileReview(before,{...before,artists:before.artists.toReversed()}).artists,[]);
+});
+
+test('no extra destructive confirmation for additions, withdrawal or schedule-only releases',()=>{
+ const d=fixture();
+ Object.assign(d.artists[0],{bio:'New bio',photo:'a'.repeat(64),photoOK:true});
+ const next=project(d);
+ const added=profileReview(record,next);
+ assert.deepEqual([added.added,added.replaced,added.removed,added.confirm],[2,0,0,false]);
+ const hidden=project(d,'hidden');
+ const dropped=profileReview(next,hidden);
+ assert.equal(dropped.removed,2);
+ assert.ok(dropped.withdrawal&&!dropped.confirm);
+ assert.ok(!profileReview(hidden,next).confirm);
+ const times={...next,stage:'times',artists:next.artists.map((a,i)=>({...a,round:1,start:'2027-01-23T06:00:00.000Z',end:'2027-01-23T06:15:00.000Z'}))};
+ assert.equal(profileReview(next,times).artists.length,0);
+});
+
+test('withheld review exposes counts and identities but never unapproved text, media or links',()=>{
+ const d=fixture();
+ Object.assign(d.artists[0],{profileOK:false,bio:'Hidden biography',photo:'a'.repeat(64),credit:'Private credit',photoOK:true});
+ Object.assign(d.artists[1],{photo:'b'.repeat(64),photoOK:false});
+ Object.assign(d.artists[2],{profileOK:false,instagram:'',soundcloud:'',notes:'Hidden notes only'});
+ Object.assign(d.artists[3],{photo:'c'.repeat(64),photoOK:true});
+ const plan=withheldProfiles(d,'lineup');
+ assert.deepEqual(plan,{artists:[
+  {id:'test-0',name:'Fixture 0',profile:true,portrait:true},
+  {id:'test-1',name:'Fixture 1',profile:false,portrait:true}],profiles:1,portraits:2});
+ assert.doesNotMatch(JSON.stringify(plan),/Hidden|Private|https:|a{64}|b{64}/);
+ assert.deepEqual(withheldProfiles(d,'hidden'),{artists:[],profiles:0,portraits:0});
 });
 
 test('poster can follow a different order, while duplicate IDs and same-revision drift fail',async()=>{
