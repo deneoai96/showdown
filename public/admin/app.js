@@ -3,7 +3,7 @@ import {planRound,planFit} from './round-plan.js';
 import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
-import {draftPlan} from './recovery.js';
+import {draftPlan,backupDraftPlan} from './recovery.js';
 import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
@@ -191,6 +191,8 @@ function activity(){
   $('#activityRows').innerHTML=rows.length?rows.map(historyRow).join(''):'<p class="muted">No activity matches this filter.</p>';
  };
  $('#view').innerHTML=heading('Activity','Search by owner, artist or action, then open an earlier release to compare it with the current draft.')+
+ '<section class="card stack tight"><h2>Private draft recovery</h2><p>Keep a secure copy of your applied draft or compare an earlier downloaded copy with this tab. Nothing is saved or published until you choose to do so.</p>'+
+ '<div class="buttons">'+btn('backup','Download my draft')+btn('recoverBackup','Recover from draft file','main')+'</div></section>'+
  '<div class="card stack tight"><div class="flex"><label class="grow">Search activity<input id="activitySearch" type="search" value="'+esc(activitySearch)+'" aria-label="Search activity" placeholder="Owner, artist or action"></label>'+
  '<label>Show<select id="activityKind" aria-label="Filter activity type"><option value="">All changes</option><option value="releases">Public releases</option><option value="draft">Draft changes</option><option value="access">Access events</option></select></label></div>'+
  '<div class="row"><span id="activityCount" class="eyebrow"></span><button type="button" data-act="clearActivity" class="mini">Clear filters</button></div>'+
@@ -1281,6 +1283,7 @@ async function applyPortraitBatch(){
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
 }
 let recovery=null;
+let backupRecovery=null,backupDialog=false;
 const recoveryLabels={...labels,notes:'Internal notes',owner:'Follow-up owner',portrait:'Portrait and credit',
  nameOK:'Name approval',profileOK:'Profile approval',photoOK:'Image approval',notice:'Announcement',schedule:'Rounds and set times'};
 function recoveryValue(key,value){
@@ -1293,6 +1296,93 @@ function recoveryValue(key,value){
  if(key==='portrait')return (value.photo?'<img width="96" alt="Portrait" data-picture="'+esc(value.photo)+'">':'No portrait')+'<p>'+esc(value.credit||'No credit')+'</p>';
  if(typeof value==='boolean')return value?'Approved':'Needs review';
  return esc(value||'Blank');
+}
+function openBackupFile(){
+ backupRecovery=null;backupDialog=true;
+ modal('Recover from a private draft file',
+  '<p>Select a JSON draft previously downloaded from Backstage. It may contain private information. The file stays in this browser while you compare it.</p>'+
+  '<p>Only selected artist text, links and internal notes can be copied. Names and IDs must match all 25 artists. The file cannot restore approvals, owners, images, announcements, locks or running order. It is not proof of which copy is newer.</p>'+
+  '<div id="backupFileForm" class="stack tight"><label>Private draft JSON<input type="file" id="backupFile" accept=".json,application/json"></label>'+
+  '<div class="buttons">'+btn('close','Cancel')+btn('previewBackup','Compare draft file','main')+'</div></div>');
+ pop.scrollTop=0;$('#backupFile').focus();
+}
+async function previewBackup(){
+ const form=$('#backupFileForm'),input=$('#backupFile'),file=input?.files[0],source=d,base=state,snapshot=JSON.stringify(d);
+ if(!file||file.size>256*1024)throw Error('Select a private draft JSON file up to 256 KB.');
+ const active=()=>pop.open&&form.isConnected&&backupDialog;
+ form.inert=true;
+ try{
+  let data;
+  try{data=JSON.parse(await file.text())}catch{if(!active())return;throw Error('Cannot read this JSON file. Check its format.')}
+  if(!active())return;
+  if(source!==d||base!==state||snapshot!==JSON.stringify(d)||input.files[0]!==file)
+   throw Error('Draft changed. Choose the backup again.');
+  const plan=backupDraftPlan(source,data,state.invites,state.published);
+  backupRecovery={plan,data,source,base,snapshot,version:state.version};
+  showBackupReview();
+ }finally{form.inert=false}
+}
+function showBackupReview(){
+ const {plan}=backupRecovery;
+ const eligible=plan.rows.flatMap(r=>r.changes).filter(c=>!c.reason).length;
+ modal('Compare private draft file',
+  '<p>Choose individual differences. No field is preselected. A blank value clears the current field only if you select it. The current public release stays unchanged. Artist reviews, other fields and existing local edits are protected.</p>'+
+  '<form id="backupReview" class="stack tight">'+
+  (plan.rows.length?plan.rows.map(row=>'<details class="tile link-details" data-backup-artist="'+esc(row.id)+'" '+(plan.rows.length===1?'open':'')+'>'+
+   '<summary><b>'+esc(row.name)+'</b> · '+row.changes.length+' difference'+(row.changes.length===1?'':'s')+'</summary><div class="stack tight">'+row.changes.map(c=>
+    '<fieldset class="tile resolve"><legend>'+esc(recoveryLabels[c.key])+'</legend>'+
+    '<div class="compare-grid"><div><b>Current tab</b><div>'+recoveryValue(c.key,c.from)+'</div></div><div><b>Downloaded copy</b><div>'+recoveryValue(c.key,c.to)+'</div></div></div>'+
+    (c.key!=='notes'&&c.publicValue!==c.from?'<div class="muted"><b>Currently public</b><p>'+esc(c.publicValue||'Not public')+'</p></div>':'')+
+    (c.reason?'<p class="warn">'+esc(c.reason)+'</p>':'')+
+    '<label class="check"><input type="checkbox" name="backupField" value="'+esc(row.id+':'+c.key)+'" '+(c.reason?'disabled':'')+'>'+esc(c.to?'Copy '+recoveryLabels[c.key]:'Clear '+recoveryLabels[c.key])+'</label></fieldset>'
+   ).join('')+'</div></details>').join(''):'<p>No supported artist fields differ from this backup.</p>')+
+  '<p id="backupReviewStatus" role="status" aria-live="polite"></p><div class="buttons">'+
+  btn('clearBackupSelection','Clear selection','','',eligible?'':'disabled')+btn('recoverBackup','Choose another file')+
+  btn('close','Cancel')+btn('applyBackup','Copy selected to draft','main','','disabled')+'</div></form>');
+ const form=$('#backupReview');
+ form.onsubmit=e=>e.preventDefault();form.onchange=updateBackupReview;updateBackupReview();
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+function backupChoices(form){
+ return new FormData(form).getAll('backupField').map(value=>{const [id,key]=value.split(':');return {id,key}});
+}
+function updateBackupReview(){
+ const form=$('#backupReview'),status=$('#backupReviewStatus'),button=$('[data-act=applyBackup]'),choices=backupChoices(form);
+ button.disabled=true;
+ if(!choices.length){status.textContent='No fields selected.';return}
+ try{
+  const p=backupRecovery.plan.apply(choices);
+  status.textContent=p.fields+' field'+(p.fields===1?'':'s')+' across '+p.artists+' artist'+(p.artists===1?'':'s')+' selected · '+p.cleared+' cleared · '+p.profileApprovals+' profile approvals reset.';
+  button.disabled=false;
+ }catch(ex){status.textContent=ex.message}
+}
+async function applyBackup(){
+ const review=backupRecovery,form=$('#backupReview');
+ const guard=()=>{
+  if(!review||!form||review!==backupRecovery||review.source!==d||review.base!==state||
+   review.version!==state.version||review.snapshot!==JSON.stringify(d))throw Error('Draft changed. Compare the backup again.');
+ };
+ guard();
+ const choices=backupChoices(form),next=review.plan.apply(choices);
+ const active=()=>pop.open&&form.isConnected&&review===backupRecovery;
+ const conflict=()=>{throw Error('The saved draft, public details or artist reviews changed. Keep your edits, refresh or compare the saved draft, then review the backup again.')};
+ form.inert=true;
+ $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
+ try{
+  const latest=await api('load');
+  if(!active())return;
+  guard();
+  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
+   !latest.draft||JSON.stringify(latest.draft)!==JSON.stringify(state.draft)||
+   JSON.stringify(latest.published)!==JSON.stringify(state.published))conflict();
+  let fresh;
+  try{fresh=backupDraftPlan(d,review.data,latest.invites,latest.published).apply(choices)}catch{conflict()}
+  if(JSON.stringify(fresh)!==JSON.stringify(next))conflict();
+  d=next.draft;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+  backupRecovery=null;pop.close();render();
+  notice(next.fields+' backup fields copied to this tab. '+(dirty?'Review and save when ready.':'Matches the saved draft.')+' Public release unchanged.');
+ }catch(ex){if(active())throw ex}
+ finally{form.inert=false}
 }
 function recoveryRow(change){
  const {id,key,index,kind,from,mine,saved}=change;
@@ -1384,6 +1474,7 @@ async function applyArtistReply(){
  pop.close();await edit(current);notice('Artist reply reviewed. Public release unchanged.');
 }
 function sessionDialog(ex){
+ backupRecovery=null;
  const changed=ex.code==='OWNER_CHANGED';
  modal(changed?'Your owner session changed':'Check your session',
   '<p>'+esc(ex.message)+'</p>'+
@@ -1439,6 +1530,10 @@ async function action(key,v){
  case 'discard':if(confirm('Discard your local edits and reload the saved draft?'))await load();return;
  case 'refresh':await load();return;
  case 'clearActivity':activitySearch='';activityKind='';activity();return;
+ case 'recoverBackup':openBackupFile();return;
+ case 'previewBackup':await previewBackup();return;
+ case 'clearBackupSelection':all('#backupReview [name=backupField]').forEach(el=>{el.checked=false});updateBackupReview();return;
+ case 'applyBackup':await applyBackup();return;
  case 'clearArtists':filter='';ownerQueue='';search='';artists();$('#find')?.focus();return;
  case 'save':
   root.inert=true;
@@ -1580,7 +1675,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&['#bulkSelection','#profileRestore','#fullRestore'].some(s=>$(s)?.inert))pop.close();
+  if(b.dataset.act==='close'&&['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
@@ -1610,6 +1705,7 @@ document.addEventListener('click',async e=>{
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
 pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+  backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}

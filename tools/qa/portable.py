@@ -57,6 +57,23 @@ with sync_playwright() as p:
   assert g.input_value('[name=bio]')==''
   assert not g.is_checked('[name=profileOK]') and g.is_checked('[name=photoOK]')
   g.check('[name=profileOK]');g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  # The same downloadable draft comparison works entirely offline.
+  g.click('nav [data-val=history]')
+  with g.expect_download() as backup:
+   g.click('[data-act=backup]')
+  data=Path(backup.value.path()).read_bytes()
+  g.click('nav [data-val=artists]');g.locator('#roster [data-act=edit]').first.click()
+  g.fill('[name=bio]','Private backup comparison');g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  g.click('nav [data-val=history]');g.click('[data-act=recoverBackup]')
+  g.set_input_files('#backupFile',{'name':'private-draft.json','mimeType':'application/json','buffer':data})
+  g.click('[data-act=previewBackup]')
+  assert g.locator('[name=backupField]:checked').count()==0
+  g.check('[name=backupField][value$=":bio"]');g.click('[data-act=applyBackup]')
+  g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  g.click('nav [data-val=artists]');g.locator('#roster [data-act=edit]').first.click()
+  assert g.input_value('[name=bio]')==''
+  assert not g.is_checked('[name=profileOK]') and g.is_checked('[name=photoOK]')
+  g.check('[name=profileOK]');g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
   g.click('nav [data-val=home]')
   g.click('[data-act=sample]')
   g.fill('[name=welcome]', '11')
@@ -83,7 +100,7 @@ with sync_playwright() as p:
    g.click('#leaveGuest')
    g.locator('#guestFrame:not([srcdoc])').wait_for(state='attached')
   assert not errors,errors
-  print('Passed offline release, selective profile restoration, guest details, artwork and repeated venue previews.',errors)
+  print('Passed offline release, selected historical and backup restoration, guest details, artwork and repeated venue previews.',errors)
  except Exception as e:
   print(str(e),errors,g.locator('body').inner_text()[:500]);raise
  finally:b.close()
