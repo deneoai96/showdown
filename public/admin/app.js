@@ -896,14 +896,15 @@ function profileFiles(notes){
  }
  return links.length?'<div><h4>Private artist files</h4><div class="buttons">'+links.join('')+'</div></div>':'';
 }
-function profilePlan(source,data){
+function profilePlan(source,data,invites=[],published={artists:[]}){
  const keys=['bio','genres','city','website'],allowed=['id','name','notes',...keys];
  if(data?.format!=='showdown-profiles-v1'||Object.keys(data).length!==2||!Array.isArray(data.artists)||
     !data.artists.length||data.artists.length>25)throw Error('Choose a SHOWDOWN profile file with 1 to 25 artists.');
- const draft=structuredClone(source),seen=new Set(),changes=[],unchanged=[],skipped=[];
+ const original=structuredClone(source),seen=new Set(),changes=[],unchanged=[],skipped=[];
+ const open=new Set(invites.map(i=>i.artist)),publicCards=new Map((published?.artists||[]).map(a=>[a.id,a]));
  for(const [index,row] of data.artists.entries()){
   const line=index+1,fail=message=>{throw Error('Row '+line+' · '+message)};
-  const a=draft.artists.find(x=>x.id===row?.id);
+  const a=original.artists.find(x=>x.id===row?.id);
   if(!a||a.name!==row.name)fail('The artist ID and name must match this draft exactly.');
   if(seen.has(a.id))fail('Repeated artist.');
   seen.add(a.id);
@@ -913,40 +914,59 @@ function profilePlan(source,data){
   }
   let normal;
   try{normal=profile(row)}catch(error){fail(error.message)}
+  const note=row.notes?.normalize('NFC').trim();
+  if(note&&(note.length>500||/\[\/?Profile files\]/i.test(note)))fail('Check the internal note.');
+  // Validate the whole file, even rows which cannot be imported.
+  for(const key of keys){
+   const to=normal[key];
+   if(!to)continue;
+   if(key==='website'?/(^|\.)(drive\.google\.com|docs\.google\.com|forms\.gle|dropbox\.com|1drv\.ms|bit\.ly|onedrive\.live\.com|sharepoint\.com)$/.test(new URL(to).hostname.replace(/\.$/,'')):
+      /https?:\/\/|[^\s@]+@[^\s@]+\./i.test(to))fail('Keep file links and contact details in private notes.');
+  }
+  if(open.has(a.id)){skipped.push(a.name+' · Has an open artist review or reply');continue}
   const edits=[];
   for(const key of keys){
    const to=normal[key];
    if(!to||to===a[key])continue;
-   if(key==='website'?/(^|\.)(drive\.google\.com|docs\.google\.com|forms\.gle|dropbox\.com|1drv\.ms|bit\.ly|onedrive\.live\.com|sharepoint\.com)$/.test(new URL(to).hostname.replace(/\.$/,'')):
-      /https?:\/\/|[^\s@]+@[^\s@]+\./i.test(to))fail('Keep file links and contact details in private notes.');
    if(a[key]){skipped.push(a.name+' · '+labels[key]+' already filled');continue}
-   edits.push({key,from:a[key],to});a[key]=to;
+   if(publicCards.get(a.id)?.[key]){skipped.push(a.name+' · '+labels[key]+' already public; review the artist card');continue}
+   edits.push({key,from:a[key],to});
   }
   const reset=edits.length>0&&a.profileOK;
-  if(edits.length)a.profileOK=false;
-  const note=row.notes?.normalize('NFC').trim();
   if(note){
-   if(note.length>500||/\[\/?Profile files\]/i.test(note))fail('Check the internal note.');
    const block='[Profile files] '+note+' [/Profile files]';
    if(!a.notes.includes(block)){
     const to=[a.notes,block].filter(Boolean).join(' ');
     if(to.length>500)skipped.push(a.name+' · notes would exceed 500 characters');
-    else{edits.push({key:'notes',from:a.notes,to});a.notes=to}
+    else edits.push({key:'notes',from:a.notes,to});
    }
   }
   if(edits.length)changes.push({line,id:a.id,name:a.name,fields:edits,reset});
   else unchanged.push({line,name:a.name});
  }
- if(changes.length)sanitise(draft);
- return {draft:changes.length?draft:null,changes,unchanged,skipped,errors:[]};
+ function apply(ids){
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.some(id=>!changes.some(row=>row.id===id)))
+   throw Error('Select one or more eligible artists.');
+  const draft=structuredClone(original);
+  const selected=changes.filter(row=>ids.includes(row.id));
+  for(const row of selected){
+   const a=draft.artists.find(a=>a.id===row.id);
+   for(const f of row.fields)a[f.key]=f.to;
+   if(row.reset)a.profileOK=false;
+  }
+  sanitise(draft);
+  return {draft,changes:selected};
+ }
+ if(changes.length)apply(changes.map(row=>row.id));
+ return {changes,unchanged,skipped,apply};
 }
 async function reviewProfiles(){
- const input=$('#profiles'),file=input.files[0],source=d;
+ const input=$('#profiles'),file=input.files[0],source=d,base=state,snapshot=JSON.stringify(d);
  if(!file||file.size>256*1024)throw Error('Select a profile JSON file up to 256 KB.');
  let data;
  try{data=JSON.parse(await file.text())}catch{throw Error('Cannot read this JSON file. Check its format.')}
- if(!pop.open||!input.isConnected||source!==d||input.files[0]!==file)return;
- reviewBulk(profilePlan(source,data));
+ if(!pop.open||!input.isConnected||source!==d||base!==state||snapshot!==JSON.stringify(d)||input.files[0]!==file)return;
+ reviewProfileImport(profilePlan(source,data,state.invites,state.published),data,source,base,snapshot);
 }
 let bulkReview=null;
 function paste(text='',line){
@@ -957,7 +977,7 @@ function paste(text='',line){
   '<label for="paste">Spreadsheet rows</label><textarea id="paste" rows="8" aria-describedby="pasteHelp" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>'+
   '<p class="muted">Preview changes before applying them to this tab. Nothing is saved or published here.</p>'+
   btn('import','Preview changes','main')+
-  '<h3 class="mt">Artist profile file</h3><p id="profileHelp">Fill blank bios, genres, cities and websites. Private file references append to organiser notes. Your file stays in this browser during review.</p>'+
+  '<h3 class="mt">Artist profile file</h3><p id="profileHelp">Choose which artists to update. Fill blank bios, genres, cities and websites without replacing published details or interrupting artist reviews. Private file references append to organiser notes. Your file stays in this browser during review.</p>'+
   '<label>SHOWDOWN profile JSON<input type="file" id="profiles" accept=".json,application/json" aria-describedby="profileHelp"></label>'+
   btn('previewProfiles','Preview artist profiles'));
  const area=$('#paste');
@@ -971,25 +991,84 @@ function paste(text='',line){
   area.scrollTop=(line-1)*parseFloat(getComputedStyle(area).lineHeight||'24');
  }
 }
-function bulkCard(row){
+function bulkCard(row,choice=false){
  const fields=row.fields.map(({key,from,to})=>{
   const label=key==='round'?'Round':key==='city'?'City':key==='genres'?'Genres':key==='notes'?'Organiser notes':labels[key];
   return '<div><b>'+label+'</b><div class="bulk-diff"><span><small>Before</small>'+esc(from??'')+
    (!from?'Blank':'')+'</span><span><small>After</small>'+esc(to)+'</span></div></div>';
  }).join('');
- return '<li class="tile stack tight"><h3><small>Row '+row.line+'</small> '+esc(row.name)+'</h3>'+fields+
+ return '<li class="tile stack tight"><h3><small>Row '+row.line+'</small> '+esc(row.name)+'</h3>'+
+  (choice?'<label class="check"><input type="checkbox" name="profileImportArtist" value="'+esc(row.id)+'">Import details for '+esc(row.name)+'</label>':'')+fields+
   (row.reset?'<p class="warn">Profile approval will be cleared.</p>':'')+
   (row.slot?'<p class="warn">Clears '+esc(stamp(row.slot.start))+' to '+esc(stamp(row.slot.end))+' \u00b7 Melbourne time</p>':'')+'</li>';
 }
-function reviewBulk(imported){
+function reviewProfileImport(plan,data,source,base,snapshot){
+ const text=$('#paste').value,{changes,unchanged,skipped}=plan;
+ bulkReview={kind:'profiles',text,plan,data,source,base,version:base.version,snapshot};
+ const kept=skipped.length?'<details class="tile" open><summary>Skipped fields or artists · '+skipped.length+'</summary><ul>'+skipped.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></details>':'';
+ const same=unchanged.length?'<details class="bulk-same"><summary>Unchanged · '+unchanged.length+'</summary><ul>'+unchanged.map(row=>'<li>Row '+row.line+' · '+esc(row.name)+'</li>').join('')+'</ul></details>':'';
+ const back=btn('editBulk','Back to files');
+ modal(changes.length?'Review artist profile import':'No eligible changes',
+  '<p>Only selected artists are updated in this tab. Nothing is saved or published. Reapprove changed public details before publishing.</p>'+kept+same+
+  (changes.length?'<form id="profileImport" class="stack tight"><div class="buttons">'+btn('profileImportAll','Select all eligible')+btn('profileImportNone','Clear selection')+'</div>'+
+   '<p id="profileImportStatus" role="status" aria-live="polite"></p>'+
+   '<ol class="bulk-list">'+changes.map(row=>bulkCard(row,true)).join('')+'</ol>'+
+   '<div class="buttons">'+back+btn('confirmProfileImport','Apply selected to draft','main','','disabled')+'</div></form>':back));
+ const form=$('#profileImport');
+ if(form){form.onsubmit=e=>e.preventDefault();form.onchange=updateProfileImport;updateProfileImport()}
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+function selectedProfileImports(){
+ return all('#profileImport [name=profileImportArtist]:checked').map(el=>el.value);
+}
+function updateProfileImport(){
+ const ids=selectedProfileImports(),rows=bulkReview.plan.changes.filter(row=>ids.includes(row.id));
+ $('#profileImportStatus').textContent=rows.length+' of '+bulkReview.plan.changes.length+' eligible artists selected · '+rows.filter(row=>row.reset).length+' profile approvals cleared';
+ $('[data-act=confirmProfileImport]').disabled=!rows.length;
+}
+function chooseProfileImports(on){
+ all('#profileImport [name=profileImportArtist]').forEach(el=>{el.checked=on});
+ updateProfileImport();
+}
+async function applyProfileImport(){
+ const review=bulkReview,form=$('#profileImport');
+ const guard=()=>{
+  if(!review||review.kind!=='profiles'||!form||review!==bulkReview||review.source!==d||review.base!==state||
+     review.version!==state.version||review.snapshot!==JSON.stringify(d))
+   throw Error('Draft changed. Preview the profile file again.');
+ };
+ guard();
+ const ids=selectedProfileImports(),next=review.plan.apply(ids);
+ form.inert=true;
+ $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
+ try{
+  let latest;
+  try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
+  if(!pop.open||!form.isConnected||review!==bulkReview)return;
+  guard();
+  const conflict=()=>{throw Error('The saved draft or artist reviews changed. Keep your edits, refresh or compare the saved version, then preview again.')};
+  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
+     !Array.isArray(latest.published?.artists))conflict();
+  // The saved revision is the primary guard. Also recheck eligibility so a
+  // newly opened artist review or published field cannot be raced by a stale preview.
+  const fresh=profilePlan(d,review.data,latest.invites,latest.published);
+  const rows=fresh.changes.filter(row=>ids.includes(row.id));
+  if(JSON.stringify(rows)!==JSON.stringify(next.changes))conflict();
+  d=next.draft;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+  bulkReview=null;pop.close();render();
+  $('[data-act=paste]')?.focus({preventScroll:true});
+  notice(next.changes.length+' artist'+(next.changes.length===1?'':'s')+' updated in this tab. Save draft when ready.');
+ }finally{form.inert=false}
+}
+function reviewBulk(){
  const text=$('#paste').value;
- const plan=imported||bulkPlan(d,text);
+ const plan=bulkPlan(d,text);
  const {changes,unchanged,errors,skipped=[]}=plan;
  const kept=skipped.length?'<div class="tile"><h3>Skipped fields</h3><ul>'+skipped.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></div>':'';
  const slots=changes.filter(row=>row.slot).length;
  const resets=changes.filter(row=>row.reset).length;
  bulkReview={text,plan,source:d};
- const edit=btn('editBulk',imported?'Back to files':'Edit rows');
+ const edit=btn('editBulk','Edit rows');
  const same=unchanged.length?'<details class="bulk-same"><summary>Unchanged \u00b7 '+unchanged.length+'</summary><ul>'+
   unchanged.map(row=>'<li>Row '+row.line+' \u00b7 '+esc(row.name)+'</li>').join('')+'</ul></details>':'';
  if(errors.length){
@@ -997,14 +1076,14 @@ function reviewBulk(imported){
    '<ul class="bulk-list">'+errors.map(e=>'<li class="tile">'+(e.line?btn('fixRow','Edit row '+e.line,'',e.line):'')+
     '<p>'+esc(e.message)+'</p></li>').join('')+'</ul>'+edit);
  }else if(!changes.length){
-  modal('No changes',(imported?'<p>No empty fields to fill.</p>':'<p>The pasted values match this draft. Approvals and set times are unchanged.</p>')+kept+same+edit);
+  modal('No changes','<p>The pasted values match this draft. Approvals and set times are unchanged.</p>'+kept+same+edit);
  }else{
   modal('Review bulk update',
    '<div class="bulk-counts"><span><strong>'+changes.length+'</strong> Artists changing</span><span><strong>'+resets+'</strong> Approvals cleared</span>'+
     '<span><strong>'+slots+'</strong> Slots cleared</span></div>'+
    '<p>Changes stay in this tab until you save the draft.</p>'+kept+
    (resets?'<p class="warn">Reapprove changed profiles before publishing or their links and photos will disappear from the next release.</p>':'')+same+
-   '<ol class="bulk-list">'+changes.map(bulkCard).join('')+'</ol>'+
+   '<ol class="bulk-list">'+changes.map(row=>bulkCard(row)).join('')+'</ol>'+
    (slots?'<label class="check warn"><input id="confirmClears" required type="checkbox">I understand that moving rounds clears the set times shown above.</label>':'')+
    '<div class="buttons">'+edit+btn('applyBulk','Apply to draft','main')+'</div>');
  }
@@ -1013,7 +1092,7 @@ function reviewBulk(imported){
  $('#dlgtitle').focus();
 }
 function applyBulk(){
- if(!bulkReview?.plan.draft||bulkReview.source!==d)throw Error('Preview the latest draft first.');
+ if(bulkReview?.kind==='profiles'||!bulkReview?.plan.draft||bulkReview.source!==d)throw Error('Preview the latest draft first.');
  const confirm=$('#confirmClears');
  if(confirm&&!confirm.reportValidity())return;
  const {draft,changes}=bulkReview.plan;
@@ -1315,6 +1394,9 @@ async function action(key,v){
  case 'paste':paste();return;
  case 'import':reviewBulk();return;
  case 'previewProfiles':await reviewProfiles();return;
+ case 'profileImportAll':chooseProfileImports(true);return;
+ case 'profileImportNone':chooseProfileImports(false);return;
+ case 'confirmProfileImport':await applyProfileImport();return;
  case 'editBulk':paste(bulkReview.text);return;
  case 'fixRow':paste(bulkReview.text,+v);return;
  case 'applyBulk':applyBulk();return;
@@ -1443,7 +1525,8 @@ document.addEventListener('click',async e=>{
  }
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const profileImportClosed=bulkReview?.kind==='profiles';pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+  if(profileImportClosed)$('[data-act=paste]')?.focus({preventScroll:true});
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
