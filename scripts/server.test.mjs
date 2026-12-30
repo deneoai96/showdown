@@ -115,8 +115,63 @@ test('unread reply survives link expiry and cannot silently replace an edit', as
  assert.equal(after.invites[0].changed,true);assert.equal(after.version,3);
  assert.equal((await admin.call('invite',{artist,version:after.version})).status,409);
  assert.equal((await admin.call('accept',{artist,version:after.version})).status,422);
- const accepted=await admin.call('accept',{artist,version:after.version,acceptChanged:true});
+ assert.equal((await admin.call('accept',{artist,version:after.version,acceptChanged:true})).status,422);
+ const accepted=await admin.call('accept',{artist,version:after.version,replyChoices:{city:'artist'}});
  assert.equal(accepted.data.draft.artists[0].nameOK,false);assert.equal(accepted.data.invites.length,0);
+});
+test('artist reply preserves independent organiser edits, resolves conflicts atomically and leaves public data alone',async()=>{
+ const e=env(),dene=await e.login(),joel=await e.login('Joel'),artist=ids[0];
+ const old=await (await e.get()).json();
+ const start=(await dene.call('load')).data;
+ const pic=async suffix=>(await dene.call('upload',{jpeg:Buffer.from([255,216,255,suffix,255,217]).toString('base64')})).data.id;
+ const oldPhoto=await pic(1),newPhoto=await pic(2);
+ const draft=start.draft;
+ Object.assign(draft.artists[0],{city:'Original city',bio:'Original bio',photo:oldPhoto,credit:'Original credit',nameOK:true,profileOK:true,photoOK:true,notes:'Private notes',owner:'Joel',round:2,start:425,end:440,locked:true});
+ const seeded=await dene.call('save',{draft,version:start.version});
+ const invited=await dene.call('invite',{artist,version:seeded.data.version});
+ const original=(await e.post('artistRead',{token:invited.data.secret})).data.profile;
+ assert.equal(original.photo,oldPhoto);
+ Object.assign(invited.data.draft.artists[0],{city:'Saved city',bio:'Saved bio',photo:newPhoto,credit:'New image credit'});
+ const revised=await joel.call('save',{draft:invited.data.draft,version:invited.data.version});
+ assert.equal(revised.status,200);
+ const reply={...original,city:'Artist city',listen:'Artist listening note',website:'https://example.invalid/',credit:'Credit for old photo'};
+ assert.equal((await e.post('artistSubmit',{token:invited.data.secret,profile:reply,approve:true})).status,200);
+ const pending=(await dene.call('load')).data;
+ assert.equal(pending.invites[0].baseline.photo,oldPhoto);
+ assert.equal(pending.invites[0].baseline.notes,undefined);
+ const before=structuredClone(pending.draft);
+ for(const choices of [undefined,{}, {city:'saved'}, {city:'saved',portrait:'saved',name:'artist'}, {city:'saved',portrait:'invented'}]){
+  const bad=await dene.call('accept',{artist,version:pending.version,acceptChanged:true,...(choices===undefined?{}:{replyChoices:choices})});
+  assert.equal(bad.status,422,JSON.stringify(choices));
+ }
+ assert.deepEqual((await dene.call('load')).data.draft,before);
+ assert.equal((await dene.call('load')).data.invites.length,1);
+ const choice={city:'saved',portrait:'saved',website:'saved',listen:'artist'};
+ // Revision check still guards against another owner saving after the review.
+ assert.equal((await dene.call('accept',{artist,version:pending.version-1,replyChoices:choice})).status,409);
+ const accepted=await dene.call('accept',{artist,version:pending.version,replyChoices:choice});
+ assert.equal(accepted.status,200);
+ const a=accepted.data.draft.artists[0];
+ assert.equal(a.city,'Saved city');assert.equal(a.bio,'Saved bio');
+ assert.equal(a.photo,newPhoto);assert.equal(a.credit,'New image credit');
+ assert.equal(a.listen,'Artist listening note');assert.equal(a.website,original.website);
+ assert.equal(a.notes,'Private notes');assert.equal(a.owner,'Joel');
+ assert.equal(a.round,2);assert.equal(a.start,425);assert.equal(a.end,440);assert.equal(a.locked,true);
+ assert.equal(a.nameOK,true);assert.equal(a.photoOK,true);assert.equal(a.profileOK,false);
+ assert.deepEqual(accepted.data.draft.artists.slice(1),before.artists.slice(1));
+ assert.equal(accepted.data.invites.length,0);
+ assert.deepEqual(await (await e.get()).json(),old);
+});
+test('an unchanged artist confirmation keeps exact existing approvals and does not publish',async()=>{
+ const e=env(),a=await e.login(),artist=ids[0],old=await (await e.get()).json();
+ const initial=(await a.call('load')).data;
+ const invited=await a.call('invite',{artist,version:initial.version});
+ const baseline=(await e.post('artistRead',{token:invited.data.secret})).data.profile;
+ assert.equal((await e.post('artistSubmit',{token:invited.data.secret,profile:baseline,approve:true})).status,200);
+ const current=(await a.call('load')).data;
+ const accepted=await a.call('accept',{artist,version:current.version,replyChoices:{}});
+ assert.equal(accepted.status,200);assert.deepEqual(accepted.data.draft,initial.draft);
+ assert.equal(accepted.data.invites.length,0);assert.deepEqual(await (await e.get()).json(),old);
 });
 test('unpublished event removes the guide while network errors are separate and recoverable',async()=>{
  const e=env(),a=await e.login();await a.call('publish',{stage:'lineup',version:0});
