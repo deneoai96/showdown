@@ -4,7 +4,7 @@ import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublic
 import {trackPermissions} from './permissions.js';
 import {bulkPlan} from './bulk.js';
 import {draftPlan} from './recovery.js';
-import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan} from './model.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,7 +23,7 @@ const review=new URLSearchParams(location.hash.slice(1)).get('review');
 if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
-let releaseApproval=null,replyReview=null;
+let releaseApproval=null,replyReview=null,profileSelection=null;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 const cache=new Map();
@@ -672,6 +672,7 @@ function publish(){
  '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
  '<button id="verifyFeeds" type="button">Check public release</button></div>'+
  '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
+ (live.stage==='hidden'?'':'<section class="tile stack tight"><h3>Artist profile updates</h3><p class="muted">Release selected approved artist cards without changing the public schedule, announcement, names or other artists.</p>'+btn('selectProfiles','Review selected profile updates','main')+'</section>')+
  input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
  '<div class="tabs">'+Object.entries(options).map(([k,name])=>btn('stage',name,stage===k?'selected':'',k)).join('')+'</div>'+groupPicker()+'<div id="releaseCheck"></div></div><div id="releaseList" class="card"></div>';
  $('#verifyFeeds').onclick=()=>checkFeeds();
@@ -692,11 +693,66 @@ function publicationCheck(){
  mountProfileReview(out);
  list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits(list);
 }
-async function published(){
- await write('publish',{stage,releasedRounds:selection()});pop.close();render();
+async function published(action='publish',data={stage,releasedRounds:selection()}){
+ await write(action,data);
+ if(action==='publishProfiles'){stage=state.published.stage;groups=[...(state.published.releasedRounds||allGroups)]}
+ pop.close();render();
  // Verification is read-only. A slow feed must not lock the editor.
  $('#feedResult').scrollIntoView({block:'nearest'});
  void checkFeeds(true);
+}
+function selectedProfilePlan(){
+ cleanOnly();
+ if(!profileSelection||profileSelection.source!==d||profileSelection.version!==state.version||profileSelection.live!==state.published)
+  throw Error('Saved draft changed. Reopen the profile release review.');
+ return profileReleasePlan(d,state.published);
+}
+function profileReleasePicker(restore=false){
+ cleanOnly();
+ if(!restore)profileSelection={source:d,version:state.version,live:state.published,ids:[]};
+ const plan=selectedProfilePlan(),ready=plan.rows.filter(r=>!r.reason&&r.changed.length),blocked=plan.rows.filter(r=>r.reason);
+ modal('Select artist profile updates',
+  '<p>Only selected, fully approved profile changes will be released. Existing public names, rounds, set times, announcement and unselected cards stay exactly as published. No messages are sent.</p>'+
+  '<form id="selectedProfiles" class="stack tight">'+
+  (ready.length?'<div class="row"><b>'+ready.length+' ready</b><div class="buttons">'+btn('profileSelectAll','Select all ready')+btn('profileSelectNone','Clear')+'</div></div>'+
+   '<ul class="bulk-list">'+ready.map(r=>'<li class="tile"><label class="check"><input type="checkbox" name="profileArtist" value="'+esc(r.id)+'" '+(profileSelection.ids.includes(r.id)?'checked':'')+'><span><b>'+esc(r.name)+'</b><small style="display:block">'+esc(r.changed.map(k=>k==='photo'?'Portrait':labels[k]).join(', '))+'</small></span></label></li>').join('')+'</ul>':'<p>No changed artist cards have every required approval.</p>')+
+  (blocked.length?'<details class="link-details"><summary>'+blocked.length+' blocked or not ready</summary><ul class="bulk-list">'+blocked.map(r=>'<li class="tile"><b>'+esc(r.name)+'</b><p>'+esc(r.reason)+'</p></li>').join('')+'</ul></details>':'')+
+  '<p id="profileSelectionStatus" role="status"></p><div class="buttons">'+btn('reviewSelectedProfiles','Review selected cards','main')+btn('close','Cancel')+'</div></form>');
+ const form=$('#selectedProfiles');form.onsubmit=e=>e.preventDefault();form.onchange=profileSelectionChanged;
+ profileSelectionChanged();pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+function profileSelectionChanged(){
+ const form=$('#selectedProfiles'),status=$('#profileSelectionStatus'),button=$('[data-act=reviewSelectedProfiles]');
+ const ids=new FormData(form).getAll('profileArtist');profileSelection.ids=ids;
+ button.disabled=true;
+ if(!ids.length){status.textContent='Select at least one approved card.';return}
+ try{
+  selectedProfilePlan().apply(ids,state.published.revision+1);
+  status.textContent=ids.length+' artist'+(ids.length===1?'':'s')+' selected. Other public information stays unchanged.';button.disabled=false;
+ }catch(e){status.textContent=e.message}
+}
+function reviewSelectedProfileRelease(){
+ const plan=selectedProfilePlan(),ids=[...profileSelection.ids],next=plan.apply(ids,state.published.revision+1);
+ releaseApproval={kind:'profiles',source:d,version:state.version,preview:JSON.stringify({...next,publishedAt:''}),ids};
+ modal('Check profile release '+next.revision,
+  '<p>Update '+ids.length+' selected artist '+(ids.length===1?'card':'cards')+' on the website and supported apps. The current '+esc(stageTitle(state.published).toLowerCase())+' release, schedule, announcement and all other cards remain unchanged. No messages are sent.</p>'+
+  reviewLinks(linkReview(state.published,next),true)+reviewProfilesForRelease(profileReview(state.published,next),true)+
+  '<div class="scroll tile" tabindex="0" role="region" aria-label="All profile changes">'+diff(next,state.published).map(esc).join('<br>')+'</div>'+
+  check('I checked the selected public cards and their release permissions.','approveRelease',false)+
+  '<div class="buttons">'+btn('publishSelectedProfiles','Publish selected profiles','main')+btn('profileSelectBack','Back to selection')+btn('close','Cancel')+'</div>');
+ mountProfileReview(pop);pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+async function publishSelectedProfileRelease(){
+ const plan=selectedProfilePlan(),approval=releaseApproval;
+ if(approval?.kind!=='profiles'||approval.source!==d||approval.version!==state.version||
+    JSON.stringify(approval.ids)!==JSON.stringify(profileSelection.ids))throw Error('Release changed. Close and review the selected cards again.');
+ const next=plan.apply(approval.ids,state.published.revision+1);
+ if(approval.preview!==JSON.stringify({...next,publishedAt:''}))throw Error('Release changed. Close and review the selected cards again.');
+ const links=$('[name=approveLinks]'),profiles=$('[name=approveProfiles]'),permission=$('[name=approveRelease]');
+ if(linkReview(state.published,next).confirm&&!links?.checked){links?.focus();throw Error('Review the public links first.')}
+ if(profileReview(state.published,next).confirm&&!profiles?.checked){profiles?.focus();throw Error('Review the public profile details and portraits first.')}
+ if(!permission?.checked){permission?.focus();throw Error('Confirm the public preview first.')}
+ await published('publishProfiles',{artists:approval.ids});
 }
 function currentRestore(){
  const {past,source,snapshot}=restoreTarget;
@@ -1218,6 +1274,12 @@ async function action(key,v){
  case 'sheet':sheet();return;
  case 'allRounds':groups=groups.length===5?[]:[...allGroups];publish();return;
  case 'stage':stage=v;publish();return;
+ case 'selectProfiles':profileReleasePicker();return;
+ case 'profileSelectAll':case 'profileSelectNone':
+  all('#selectedProfiles [name=profileArtist]').forEach(el=>{el.checked=key==='profileSelectAll'});profileSelectionChanged();return;
+ case 'reviewSelectedProfiles':reviewSelectedProfileRelease();return;
+ case 'profileSelectBack':profileReleasePicker(true);return;
+ case 'publishSelectedProfiles':await publishSelectedProfileRelease();return;
  case 'confirmRelease':{
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
@@ -1283,7 +1345,7 @@ document.addEventListener('click',async e=>{
  }finally{busy=false;b.disabled=false}
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
