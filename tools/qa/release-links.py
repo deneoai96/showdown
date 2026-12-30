@@ -268,7 +268,7 @@ try:
             post('save', version=latest['version'], draft=latest['draft'])
             with page.expect_response(lambda r: r.url.endswith('/api/backstage') and r.status == 409):
                 click('publish')
-            page.get_by_text('Check your session', exact=True).wait_for()
+            page.get_by_text('Saved draft changed', exact=True).wait_for()
             assert not page.request.get(site + '/lineup.json').json()['artists']
             assert not page.request.get(site + '/api/lineup').json()['artists']
             assert not errors, errors
