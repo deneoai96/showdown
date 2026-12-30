@@ -3,7 +3,7 @@ import {parsePublication} from './publication.js';
 import {owners} from './owners.js';
 import {signInEmail} from './sign-in-email.js';
 import {seed,ids,initialTime,initialRevision} from './seed.js';
-import {profile,sanitise,release,Invalid,media,artistReplyPlan} from '../public/admin/model.js';
+import {profile,sanitise,release,Invalid,media,artistReplyPlan,profileReleasePlan} from '../public/admin/model.js';
 const site='https://showdownaus.com',project='https://tnagrhznsoieoqozeycw.supabase.co';
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 const hex=arr=>Array.from(arr,n=>n.toString(16).padStart(2,'0')).join('');
@@ -166,6 +166,16 @@ async function admin(db,r,b,send){
   if(!['hidden','lineup','rounds','times'].includes(b.stage))abort(400,'Select a release type.');
   pub=release(d,b.stage,row.revision+1,Date.now(),b.releasedRounds);
   action=b.stage==='hidden'?'Withdrew lineup':'Published '+b.stage+(pub.releasedRounds?' · '+pub.releasedRounds.join(', '):'');
+ }else if(b.action==='publishProfiles'){
+  if(Object.hasOwn(b,'stage')||Object.hasOwn(b,'releasedRounds'))abort(422,'Profile-only updates do not change public visibility or schedule.');
+  const plan=profileReleasePlan(d,parsePublication(row.published));
+  pub=plan.apply(b.artists,row.revision+1);
+  // Verify the complete projection and newly selected portrait references,
+  // before the version-checked write. No media or draft mutations occur.
+  parsePublication(JSON.stringify(pub));
+  const photos=[...new Set(pub.artists.filter(x=>b.artists.includes(x.id)&&x.photo).map(x=>x.photo.split('=')[1]))];
+  for(let i=0;i<photos.length;i+=4)await Promise.all(photos.slice(i,i+4).map(id=>readPhoto(db,id)));
+  action='Published profiles · '+(b.artists.length===1?pub.artists.find(x=>x.id===b.artists[0]).name:b.artists.length+' artists');
  }else if(a&&b.action==='invite'){
   if(await ps(db,'pending',a.id).first())abort(409,'Review the pending artist reply first.');
   secret=nonce();action='Created review link · '+a.name;

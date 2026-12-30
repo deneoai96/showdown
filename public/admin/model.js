@@ -176,3 +176,43 @@ export function release(d,stage,revision,now=Date.now(),groups){
  const partial=groups&&groups.length<5?{releasedRounds:[...groups].sort((a,b)=>a-b)}:{};
  return {schema:1,event:'melbourne-2027',revision,...partial,publishedAt:new Date(now).toISOString(),stage,notice:hidden?'':d.notice,artists};
 }
+
+// Profile-only publishing never derives public scheduling, display names or
+// announcements from private draft values. Rebuild only explicitly selected,
+// approved cards and preserve the exact rest of the saved public projection.
+const cardFields=Object.keys(fields).filter(k=>k!=='name'&&k!=='credit');
+const profilePatchFields=[...cardFields,'photo','credit'];
+export function profileReleasePlan(draft,live){
+ requireThat(live&&['lineup','rounds','times'].includes(live.stage),'Publish a lineup first. A profile update cannot reveal a hidden lineup.');
+ const d=sanitise(draft),byId=new Map(d.artists.map(a=>[a.id,a]));
+ requireThat(live.artists.length===d.artists.length&&new Set(live.artists.map(a=>a.id)).size===d.artists.length&&live.artists.every(a=>byId.has(a.id)),'The public roster does not match the saved draft.');
+ const rows=[];
+ for(const old of live.artists){
+  const a=byId.get(old.id),next={id:old.id,name:old.name};
+  for(const key of cardFields)if(a[key])next[key]=a[key];
+  if(a.photo){next.photo=media(a.photo);next.credit=a.credit}
+  for(const key of ['round','start','end'])if(Object.hasOwn(old,key))next[key]=old[key];
+  const changed=profilePatchFields.filter(key=>old[key]!==next[key]);
+  if(!changed.length&&a.name===old.name)continue;
+  const reason=a.name!==old.name?'Display name changed; use the full release review.':
+   !a.nameOK?'Confirm the saved display name.':!a.profileOK?'Approve the saved profile.':
+   a.photo&&!a.photoOK?'Approve the saved image and credit.':'';
+  rows.push({id:a.id,name:old.name,changed,reason,next});
+ }
+ function apply(selected,revision,now=Date.now()){
+  requireThat(Array.isArray(selected)&&selected.length>0&&selected.length<=25&&new Set(selected).size===selected.length,'Select one or more changed, approved artist cards.');
+  const choices=new Set(selected),eligible=new Map(rows.filter(r=>!r.reason&&r.changed.length).map(r=>[r.id,r]));
+  requireThat(selected.every(id=>typeof id==='string'&&eligible.has(id)),'Select only changed artist cards with all required approvals.');
+  requireThat(Number.isSafeInteger(revision)&&revision===live.revision+1,'Check the latest public revision.');
+  const artists=live.artists.map(a=>choices.has(a.id)?eligible.get(a.id).next:{...a});
+  // The draft may transfer a handle between artists. If only one is selected,
+  // the unchanged public artist can still hold it. Never publish duplicates.
+  const destinations=new Set();
+  for(const a of artists)for(const key of ['instagram','soundcloud'])if(a[key]){
+   requireThat(!destinations.has(a[key]),'A public artist link would be duplicated. Review both affected cards or use a full release.');
+   destinations.add(a[key]);
+  }
+  return {...live,revision,publishedAt:new Date(now).toISOString(),artists};
+ }
+ return {rows,apply};
+}

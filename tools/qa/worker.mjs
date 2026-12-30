@@ -251,6 +251,23 @@ try {
   assert.equal(snapshot.headers['x-showdown-event-withdrawn'],withdrawn?'true':undefined,name);
  }
  console.log('PASS invalid upstream responses, withdrawal and same-revision restoration on compiled Pages');
+ const desk=await post('load',{},Joel),working=desk.draft,selected=working.artists[0];
+ const upload=await post('upload',{jpeg:Buffer.from([255,216,255,9,255,217]).toString('base64')},Joel);
+ Object.assign(selected,{bio:'Synthetic selected card',photo:upload.id,credit:'Synthetic credit',photoOK:true,profileOK:true});
+ working.artists[1].bio='PRIVATE unselected';working.notice='PRIVATE announcement';
+ const saved=await post('save',{version:desk.version,draft:working},Joel);
+ await post('publishProfiles',{version:desk.version,artists:[selected.id]},Dene,409);
+ const updated=await post('publishProfiles',{version:saved.version,artists:[selected.id]},Dene);
+ assert.deepEqual(updated.draft,saved.draft);
+ const selectedLive=await get();
+ assert.equal(selectedLive.revision,before.revision+1);
+ assert.equal(selectedLive.stage,before.stage);assert.equal(selectedLive.notice,before.notice);
+ assert.deepEqual(selectedLive.artists.filter(x=>x.id!==selected.id),before.artists.filter(x=>x.id!==selected.id));
+ const card=selectedLive.artists.find(x=>x.id===selected.id);
+ assert.equal(card.bio,selected.bio);assert.ok(!Object.hasOwn(card,'round')&&!Object.hasOwn(card,'start'));
+ const image=await sim.dispatchFetch(origin+'/api/portrait?id='+upload.id);
+ assert.equal(image.status,200);assert.deepEqual(Buffer.from(await image.arrayBuffer()),Buffer.from([255,216,255,9,255,217]));
+ console.log('PASS selected profile-only release, unchanged other cards/draft, stale version and portrait through compiled Pages');
  await post('logout',{},Dene);await post('load',{},Dene,401);
  console.log('Local Pages and '+(postgres?'PostgreSQL':'D1')+' passed. Mail and event lookup mocked.');
 }finally{await sim.dispose();await postgres?.close()}

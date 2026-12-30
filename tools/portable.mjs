@@ -26,6 +26,7 @@ let app=js('admin/app.js')
  .replaceAll('Local rehearsal · no real sends','Rehearsal · changes reset on reload')
  .replaceAll('SHOWDOWN / Crew only','REHEARSAL / Sample running order')
  .replaceAll('Publish now','Simulate release')
+ .replaceAll('Publish selected profiles','Simulate profile update')
  .replaceAll('Confirm withdrawal','Simulate withdrawal')
  .replace("'Release '+stageTitle(next)","'Simulate '+stageTitle(next)")
  .replaceAll("location.origin+'/admin/","'preview/")
@@ -80,9 +81,12 @@ async function api(action,b={}){
  else if(action==='publish'){
   demo.published=release(demo.draft,b.stage,demo.published.revision+1,Date.now(),b.releasedRounds);
   saved[demo.published.revision]=structuredClone(demo.published);
+ }else if(action==='publishProfiles'){
+  demo.published=profileReleasePlan(demo.draft,demo.published).apply(b.artists,demo.published.revision+1);
+  saved[demo.published.revision]=structuredClone(demo.published);
  }else throw Error('This feature requires the hosted service.');
  demo.version++;
- demo.history.unshift({actor:demo.actor,changed:Date.now(),revision:demo.published.revision,released:action==='publish',action:action==='save'?'Saved rehearsal draft':'Simulated '+b.stage});
+ demo.history.unshift({actor:demo.actor,changed:Date.now(),revision:demo.published.revision,released:action!=='save',action:action==='save'?'Saved rehearsal draft':action==='publishProfiles'?'Simulated profile update':'Simulated '+b.stage});
  return structuredClone(demo);
 }
 document.addEventListener('click',e=>{
