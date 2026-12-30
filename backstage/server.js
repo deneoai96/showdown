@@ -10,7 +10,7 @@ const hex=arr=>Array.from(arr,n=>n.toString(16).padStart(2,'0')).join('');
 const nonce=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const sha=async text=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))));
 const ok=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
-function abort(status,msg){throw ok({error:msg},status)}
+function abort(status,msg,code){throw ok({error:msg,...(code?{code}:{})},status)}
 const cookie=(key,v,age)=>'__Host-sd-'+key+'='+v+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
 const cookieValue=(r,key)=>(r.headers.get('Cookie')||'').split(/; */).find(x=>x.startsWith('__Host-sd-'+key+'='))?.split('=')[1]||'';
 const hashOk=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -135,6 +135,10 @@ async function admin(db,r,b,send){
  const sess=cookieValue(r,'session'),hash=await sha(sess);
  const actor=hashOk(sess)&&(await ps(db,'session',hash,Date.now()).first())?.actor;
  if(!actor)abort(401,'Sign in to open Backstage.');
+ // This is a stale-tab guard, not authentication: only the session determines
+ // the actor. Keep older clients compatible when they do not send the hint.
+ if(Object.hasOwn(b,'expectedOwner')&&b.expectedOwner!==actor)
+  abort(409,'This tab belongs to a different owner. Sign in as the original owner or explicitly reload the saved draft.','OWNER_CHANGED');
  if(b.action==='logout'){await ps(db,'logout',hash).run();return ok({ok:true},200,{'Set-Cookie':cookie('session','',0)})}
  await initialise(db);
  if(b.action==='load')return ok(await snapshot(db,actor));
