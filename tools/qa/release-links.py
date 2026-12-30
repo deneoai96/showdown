@@ -1,5 +1,6 @@
 """Offline Chrome checks for Publisher link review. Uses a temporary local rehearsal only."""
 import os
+import re
 import subprocess
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
@@ -9,6 +10,7 @@ server = subprocess.Popen(['node', 'tools/rehearse.mjs'],
                           env={**os.environ, 'PORT': '4251'}, stdout=subprocess.PIPE)
 errors = []
 writes = []
+portrait_reads = []
 
 
 def click(action):
@@ -25,6 +27,9 @@ def post(action, **values):
 def observe(req):
     if req.method == 'POST' and req.post_data_json['action'] not in ['login', 'verify', 'load', 'photo']:
         writes.append(req.post_data_json['action'])
+    if req.method == 'GET' and urlsplit(req.url).path == '/api/portrait':
+        portrait_reads.append(urlsplit(req.url).query)
+        assert not req.headers.get('cookie'), 'Public portrait check must omit owner credentials'
 
 
 try:
@@ -81,6 +86,7 @@ try:
             post('publish', version=1, stage='lineup')
             public = page.request.get(site + '/api/lineup').json()
             poster = page.request.get(site + '/lineup.json').json()
+            old_bytes = page.request.get(site + '/api/portrait?id=' + old_photo).body()
             a, b = draft['artists'][:2]
             a.update(profileOK=False, website='https://private.invalid/', notes='Private memo',
                      bio='Private unreleased bio', credit='Private unreleased credit', photo=hidden_photo)
@@ -152,7 +158,8 @@ try:
             assert 'Poster' in verify('warning')
             assert writes == ['publish']
             page.click('#verifyFeeds')
-            verify('ok')
+            assert 'Portraits 1/1 verified' in verify('ok')
+            assert portrait_reads and set(portrait_reads) == {'id=' + new_photo}
             current = page.request.get(site + '/api/lineup').json()
             current_poster = page.request.get(site + '/lineup.json').json()
             assert current['revision'] == public['revision'] + 1 == current_poster['revision']
@@ -161,9 +168,56 @@ try:
             released = {x['id']:x for x in current['artists']}
             assert 'bio' not in released[a['id']] and 'photo' not in released[a['id']]
             assert released[b['id']]['bio'] == b['bio'] and released[b['id']]['photo'].endswith(new_photo)
+            # A valid feed is not proof that an approved photo is available or
+            # that the fetched bytes actually belong to the published ID.
+            media_pattern = re.compile(r'/api/portrait\?id=' + new_photo + '$')
+            page.route(media_pattern, lambda route: route.fulfill(status=404), times=1)
+            page.click('#verifyFeeds')
+            assert 'Portraits 0/1 verified' in verify('warning')
+            expect(page.locator('#portraitIssues')).to_be_visible()
+            expect(page.locator('#portraitIssues')).to_contain_text('Renamed fixture')
+            expect(page.locator('#portraitIssues')).to_contain_text('HTTP 404')
+            check_widths()
+            page.route(media_pattern, lambda route: route.fulfill(content_type='image/jpeg', body=old_bytes), times=1)
+            page.click('#verifyFeeds')
+            assert 'Portraits 0/1 verified' in verify('warning')
+            expect(page.locator('#portraitIssues')).to_contain_text('image content differs')
+            page.click('#verifyFeeds')
+            assert 'Portraits 1/1 verified' in verify('ok')
+            expect(page.locator('#portraitIssues')).to_be_hidden()
+            assert writes == ['publish']
+            # A newer guide observed after image checks invalidates the result.
+            held_media = []
+            page.route(media_pattern, lambda route: held_media.append(route), times=1)
+            with page.expect_request(media_pattern):
+                page.click('#verifyFeeds')
+            verify('checking')
+            page.route('**/api/lineup', lambda route: route.fulfill(json={**current,'revision':current['revision']+1}), times=1)
+            held_media[0].continue_()
+            assert 'Portrait checks not confirmed' in verify('warning')
+            expect(page.locator('#portraitIssues')).to_be_hidden()
+            page.click('#verifyFeeds')
+            assert 'Portraits 1/1 verified' in verify('ok')
+            # An old in-flight portrait must not update the newly mounted Publisher.
+            held_media = []
+            page.route(media_pattern, lambda route: held_media.append(route), times=1)
+            with page.expect_request(media_pattern):
+                page.click('#verifyFeeds')
+            go('artists')
+            page.wait_for_selector('#roster')
+            go('publish')
+            page.click('#verifyFeeds')
+            assert 'Portraits 1/1 verified' in verify('ok')
+            held_media[0].fulfill(status=404)
+            page.wait_for_load_state('networkidle')
+            assert page.get_attribute('#feedResult', 'data-result') == 'ok'
+            assert writes == ['publish']
+            print('PASS actual portrait bytes, HTTP and checksum failures, retry, newer revision and navigation; no writes')
             page.route('**/api/lineup', lambda route: route.fulfill(content_type='text/html', body='Home'), times=1)
+            before_reads = len(portrait_reads)
             page.click('#verifyFeeds')
             assert 'Guest' in verify('warning')
+            assert len(portrait_reads) == before_reads, 'Do not check media from an unverified guest feed'
             page.click('#verifyFeeds')
             verify('ok')
             assert writes == ['publish']
@@ -192,8 +246,10 @@ try:
             assert not page.locator('[name=approveProfiles]').count()
             assert 'hides all 40 public artist links' in page.text_content('#pop')
             page.check('[name=approveRelease]')
+            before_reads = len(portrait_reads)
             click('publish')
-            verify('ok')
+            assert 'No public portraits in this release' in verify('ok')
+            assert len(portrait_reads) == before_reads
             assert writes == ['publish', 'publish']
             assert not page.request.get(site + '/lineup.json').json()['artists']
             assert not page.request.get(site + '/api/lineup').json()['artists']

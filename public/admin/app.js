@@ -1,6 +1,6 @@
 import {planRestore} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds} from './release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
 import {trackPermissions} from './permissions.js';
 import {bulkPlan} from './bulk.js';
 import {draftPlan} from './recovery.js';
@@ -627,25 +627,51 @@ function withheldReview(plan){
 }
 
 async function checkFeeds(saved=false){
- const result=$('#feedResult'),button=$('#verifyFeeds'),pub=state.published;
+ const result=$('#feedResult'),button=$('#verifyFeeds'),details=$('#portraitIssues'),pub=state.published;
  const prefix=(rehearsal?'Rehearsal ':'')+'Revision '+pub.revision+(saved?' saved. ':'. ');
+ const active=()=>result.isConnected&&state?.published===pub;
  result.dataset.result='checking';result.className='muted';
  result.textContent=prefix+'Checking guest and poster feeds\u2026';
+ details.hidden=true;details.open=false;details.querySelector('ul').textContent='';
  button.disabled=true;
- const {guide,poster,ok}=await verifyPublicFeeds(pub);
- if(!result.isConnected||state?.published!==pub)return;
- result.dataset.result=ok?'ok':'warning';
- result.className=ok?'accent':'warn';
- result.textContent=prefix+'Guest feed '+guide+'. Poster '+poster+'. '+
-  (ok?'Devices refresh separately.':'Check again or refresh Backstage before another release.');
- button.disabled=false;
+ try{
+  let {guide,poster}=await verifyPublicFeeds(pub),media=null,portraitStatus='No public portraits in this release.';
+  if(!active())return;
+  if(guide!=='matched')portraitStatus='Portraits not checked until the guest feed matches.';
+  else if(pub.stage!=='hidden'&&pub.artists.some(a=>a.photo)){
+   const progress=(done,total)=>{if(active())result.textContent=prefix+'Guest feed matched. Poster '+poster+'. Checking public portraits '+done+'/'+total+'\u2026'};
+   progress(0,pub.artists.filter(a=>a.photo).length);
+   media=await verifyPublicPortraits(pub,fetch,{active,progress});
+   if(!active())return;
+   // Do not claim the images are current if a different public revision
+   // arrived during the bounded media reads. Never repeat a publish action.
+   result.textContent=prefix+'Rechecking the guest revision\u2026';
+   guide=await verifyPublicGuide(pub);
+   if(!active())return;
+   if(guide!=='matched'){media=null;portraitStatus='Portrait checks not confirmed: guest feed changed or became unavailable.'}
+   else{
+    portraitStatus='Portraits '+media.verified+'/'+media.total+' verified.';
+    if(media.issues.length){
+     details.querySelector('ul').innerHTML=media.issues.map(x=>'<li><b>'+esc(x.name)+'</b> \u00b7 '+esc(x.status)+'</li>').join('');
+     details.hidden=false;details.open=true;
+    }
+   }
+  }
+  const ok=guide==='matched'&&poster==='matched'&&(!media||media.ok);
+  result.dataset.result=ok?'ok':'warning';result.className=ok?'accent':'warn';
+  result.textContent=prefix+'Guest feed '+guide+'. Poster '+poster+'. '+portraitStatus+' '+
+   (ok?'Devices refresh separately.':'Check again or refresh Backstage before another release.');
+ }catch{
+  if(active()){result.dataset.result='warning';result.className='warn';result.textContent=prefix+'Public check could not complete. Check again.'}
+ }finally{if(active())button.disabled=false}
 }
 function publish(){
  const live=state.published;
  $('#view').innerHTML=heading('Publisher','Review the exact fields guests will see. Selecting an earlier stage hides anything from the later stages.')+
  '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
- '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds.</p>'+
- '<button id="verifyFeeds" type="button">Check feeds</button></div>'+
+ '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
+ '<button id="verifyFeeds" type="button">Check public release</button></div>'+
+ '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
  input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
  '<div class="tabs">'+Object.entries(options).map(([k,name])=>btn('stage',name,stage===k?'selected':'',k)).join('')+'</div>'+groupPicker()+'<div id="releaseCheck"></div></div><div id="releaseList" class="card"></div>';
  $('#verifyFeeds').onclick=()=>checkFeeds();

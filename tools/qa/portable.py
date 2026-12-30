@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import os
+import os,base64
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
  g=b.new_page(viewport={'width':390,'height':860})
@@ -27,6 +27,16 @@ with sync_playwright() as p:
   f.locator('#tickets').click()
   f.locator('#status',has_text='Ticket checkout is disabled in this rehearsal.').wait_for()
   g.click('#leaveGuest')
+  # Exercise the actual offline editor and its public-only portrait route.
+  g.click('nav [data-val=artists]')
+  g.locator('#roster [data-act=edit]').first.click()
+  png=g.evaluate("""() => {const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='#aaa';x.fillRect(0,0,64,64);return c.toDataURL('image/png').split(',')[1]}""")
+  g.set_input_files('#file',{'name':'synthetic.png','mimeType':'image/png','buffer':base64.b64decode(png)})
+  g.wait_for_selector('#portraitSample:visible')
+  g.fill('[name=credit]','Synthetic rehearsal image')
+  g.check('[name=profileOK]');g.check('[name=photoOK]')
+  g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
+  g.click('nav [data-val=home]')
   g.click('[data-act=sample]')
   g.fill('[name=welcome]', '11')
   g.click('[data-act=arrange]')
@@ -36,7 +46,9 @@ with sync_playwright() as p:
   g.fill('[name=welcome]', '10')
   g.click('[data-act=arrange]')
   g.click('[data-act=confirmFit]')
-  g.click('[data-act=save]');g.click('nav [data-val=publish]');g.click('[data-act=stage][data-val=times]');g.click('[data-act=confirmRelease]');g.check('[name=approveRelease]');g.click('[data-act=publish]');g.wait_for_selector('#feedResult[data-result=ok]');g.click('nav [data-val=studio]');g.wait_for_selector('canvas')
+  g.click('[data-act=save]');g.click('nav [data-val=publish]');g.click('[data-act=stage][data-val=times]');g.click('[data-act=confirmRelease]');g.check('[name=approveRelease]');g.click('[data-act=publish]');g.wait_for_selector('#feedResult[data-result=ok]')
+  assert 'Portraits 1/1 verified' in g.inner_text('#feedResult')
+  g.click('nav [data-val=studio]');g.wait_for_selector('canvas')
   g.wait_for_selector('canvas:visible')
   # Reopening the sandbox must give the embedded document a real layout.
   for _ in range(2):

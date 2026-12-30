@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {release,sanitise} from '../public/admin/model.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,expectedPoster} from '../public/admin/release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,expectedPoster} from '../public/admin/release-review.js';
 
 function fixture(){
  return sanitise({notice:'',change:3,reset:10,welcome:10,awards:20,length:15,
@@ -128,6 +129,7 @@ test('independent read failures, redirects and malformed HTML never count as ver
   const result=await verifyPublicFeeds(record,async (url,options)=>{
    paths.push(url);
    assert.equal(options.cache,'no-store');
+   assert.equal(options.credentials,'omit');
    assert.equal(options.redirect,'error');
    assert.equal(options.method??'GET','GET');
    return url==='/api/lineup'?Response.json(record):fail();
@@ -148,4 +150,81 @@ test('a hidden lineup is distinct from an event withdrawal',async()=>{
   Response.json(short,{headers:{'X-Showdown-Event-Withdrawn':'true'}}):
   Response.json({...hidden,eventWithdrawn:true}));
  assert.deepEqual(withdrawn,{ok:false,guide:'event withdrawn',poster:'event withdrawn'});
+});
+
+const fakeJpeg=n=>Uint8Array.of(255,216,255,n,30,255,217);
+const photoId=bytes=>createHash('sha256').update(Buffer.from(bytes).toString('base64')).digest('hex');
+const publicPhoto=id=>'https://showdownaus.com/api/portrait?id='+id;
+const imageResponse=bytes=>new Response(bytes,{headers:{'Content-Type':'image/jpeg'}});
+const testDecode=async()=>{};
+
+test('verify only released canonical portraits, deduplicate, omit credentials and bound concurrent reads',async()=>{
+ const payloads=Array.from({length:24},(_,i)=>fakeJpeg(i)),ids=payloads.map(photoId);
+ const publication={...record,artists:record.artists.map((a,i)=>({...a,photo:publicPhoto(ids[i%24]),notes:'PRIVATE'}))};
+ const seen=[],progress=[];
+ let inFlight=0,high=0,decoded=0;
+ const result=await verifyPublicPortraits(publication,async (path,options)=>{
+  assert.equal(options.cache,'no-store');
+  assert.equal(options.credentials,'omit');
+  assert.equal(options.redirect,'error');
+  assert.equal(options.method??'GET','GET');
+  assert.ok(options.signal instanceof AbortSignal);
+  const id=path.match(/^\/api\/portrait\?id=([a-f0-9]{64})$/)?.[1];
+  assert.ok(ids.includes(id));seen.push(id);
+  inFlight++;high=Math.max(high,inFlight);
+  await new Promise(resolve=>setTimeout(resolve,3));
+  inFlight--;
+  return imageResponse(payloads[ids.indexOf(id)]);
+ },{decode:async bytes=>{decoded++;assert.ok(photoId(bytes))},progress:(done,total)=>progress.push([done,total])});
+ assert.deepEqual(result,{total:25,verified:25,issues:[],ok:true});
+ assert.equal(seen.length,24);assert.equal(new Set(seen).size,24);assert.equal(decoded,24);
+ assert.equal(high,4);assert.deepEqual(progress.at(-1),[25,25]);
+});
+
+test('invalid URLs, HTTP failures, incorrect MIME, size, bytes, digest and decode failures are distinguished',async()=>{
+ const cases=[
+  {url:'https://example.invalid/api/portrait?id='+photoId(fakeJpeg(1)),status:'invalid public portrait URL'},
+  {url:publicPhoto(photoId(fakeJpeg(1)))+'\n',status:'invalid public portrait URL'},
+  {bytes:fakeJpeg(2),response:()=>new Response(null,{status:404}),status:'unavailable (HTTP 404)'},
+  {bytes:fakeJpeg(3),response:()=>new Response('HTML'),status:'not a JPEG response'},
+  {bytes:fakeJpeg(4),response:()=>new Response(fakeJpeg(4),{headers:{'Content-Type':'image/jpeg','Content-Length':'220001'}}),status:'image exceeds size limit'},
+  {bytes:fakeJpeg(5),response:()=>imageResponse(new Uint8Array(220001)),status:'image exceeds size limit'},
+  {bytes:fakeJpeg(6),response:()=>imageResponse(Uint8Array.of(1,2,3)),status:'invalid JPEG bytes'},
+  {bytes:fakeJpeg(7),response:()=>imageResponse(fakeJpeg(8)),status:'image content differs'},
+  {bytes:fakeJpeg(9),response:()=>imageResponse(fakeJpeg(9)),status:'image could not be decoded'},
+  {bytes:fakeJpeg(10),response:()=>{throw Error('offline')},status:'unavailable'},
+  {bytes:fakeJpeg(11),response:()=>Response.redirect('https://example.invalid'),status:'unavailable (HTTP 302)'},
+  {bytes:fakeJpeg(12),response:()=>imageResponse(fakeJpeg(12)),status:'verified'}
+ ];
+ const artists=cases.map((c,i)=>({id:'test-'+i,name:'Fixture '+i,photo:c.url||publicPhoto(photoId(c.bytes)),notes:'private'}));
+ const seen=[];
+ const result=await verifyPublicPortraits({...record,artists},async path=>{
+  seen.push(path);
+  const c=cases.find(c=>c.bytes&&path==='/api/portrait?id='+photoId(c.bytes));
+  assert.ok(c,'only valid canonical paths are requested');
+  return c.response();
+ },{decode:async bytes=>{if(bytes[3]===9)throw Error('bad image')}});
+ assert.equal(seen.length,cases.length-2);
+ assert.equal(result.total,cases.length);assert.equal(result.verified,1);assert.equal(result.ok,false);
+ assert.deepEqual(result.issues,cases.slice(0,-1).map((c,i)=>({id:'test-'+i,name:'Fixture '+i,status:c.status})));
+ assert.doesNotMatch(JSON.stringify(result),/private|example\.invalid|https:/i);
+});
+
+test('hidden, missing and disconnected checks never fetch unpublished or remaining media',async()=>{
+ let reads=0,active=true;
+ const read=async()=>{reads++;active=false;return imageResponse(fakeJpeg(1))};
+ assert.deepEqual(await verifyPublicPortraits(record,read,{decode:testDecode}),{total:0,verified:0,issues:[],ok:true});
+ const artists=record.artists.map((a,i)=>({...a,photo:publicPhoto(photoId(fakeJpeg(i)))}));
+ assert.deepEqual(await verifyPublicPortraits({...record,stage:'hidden',artists},read,{decode:testDecode}),{total:0,verified:0,issues:[],ok:true});
+ assert.equal(reads,0);
+ const result=await verifyPublicPortraits({...record,artists},read,{active:()=>active,decode:testDecode});
+ assert.equal(reads,1);assert.equal(result.ok,false);assert.equal(result.issues.filter(x=>x.status==='not checked').length,24);
+});
+
+test('guide recheck independently detects a newer public revision or a same-revision content change',async()=>{
+ assert.equal(await verifyPublicGuide(record,async(path,options)=>{
+  assert.equal(path,'/api/lineup');assert.equal(options.credentials,'omit');
+  return Response.json({...record,revision:record.revision+1});
+ }),'different revision (8)');
+ assert.equal(await verifyPublicGuide(record,async()=>Response.json({...record,notice:'different'})),'content differs');
 });
