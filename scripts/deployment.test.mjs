@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {handle} from '../backstage/server.js';
-import {checkLaunchFeeds,delegation,verifyAsset,verifyLaunchFiles} from './deployment.mjs';
+import {checkLaunchFeeds,delegation,verifyAsset,verifyLaunchFiles,checkFeedAgreement,checkRosterProjection} from './deployment.mjs';
 
 test('the Pages roster loads without JSON import attributes and matches the approved source',async()=>{
   const seedSource=await readFile(new URL('../backstage/seed.js',import.meta.url),'utf8');
@@ -47,6 +47,41 @@ test('launch rejects a homepage fallback, missing file, stale import or unexpect
     assert.equal(path,'/api/backstage');
     return response('text/html','homepage');
   },'test'),/unauthenticated/);
+});
+
+test('both hosts must agree on the complete public projection, even for later profile releases',()=>{
+  const snapshot={poster:{revision:8,artists:[{id:'fixture-1',display_name:'Fixture A'}]},
+    api:{revision:8,stage:'lineup',artists:[{id:'fixture-1',name:'Fixture A',bio:'Fixture bio'}]},
+    withdrawn:null};
+  checkFeedAgreement(snapshot, structuredClone(snapshot));
+  // Each origin can be internally consistent yet point at different revisions.
+  const stale=structuredClone(snapshot);
+  stale.poster.revision=stale.api.revision=7;
+  assert.throws(()=>checkFeedAgreement(snapshot,stale),/poster differs between origins/);
+  // Identical revision and compatibility cards do not prove the profiles match.
+  const conflict=structuredClone(snapshot);
+  conflict.api.artists[0].bio='UNEXPECTED_FIXTURE_FIELD';
+  assert.throws(()=>checkFeedAgreement(snapshot,conflict),e=>
+    /api differs between origins/.test(e.message)&&!e.message.includes('UNEXPECTED_FIXTURE_FIELD'));
+  assert.throws(()=>checkFeedAgreement(snapshot,{...snapshot,withdrawn:'true'}),/withdrawn differs/);
+  const hidden={poster:{revision:9,artists:[]},api:{revision:9,stage:'hidden',artists:[],eventWithdrawn:true},withdrawn:'true'};
+  checkFeedAgreement(hidden, structuredClone(hidden));
+  assert.throws(()=>checkFeedAgreement(hidden,snapshot),/poster differs/);
+});
+
+test('approved profile-only edits preserve stable IDs and poster order on later releases',()=>{
+  const approved={artists:[{id:'fixture-a'},{id:'fixture-b'}]};
+  const poster={artists:[{id:'fixture-a',display_name:'Corrected Fixture A',instagram_url:'fixture-ig'},
+    {id:'fixture-b',display_name:'Fixture B'}]};
+  const release={artists:[{id:'fixture-b',name:'Fixture B',instagram:'',soundcloud:''},
+    {id:'fixture-a',name:'Corrected Fixture A',instagram:'fixture-ig',soundcloud:''}]};
+  checkRosterProjection(poster,release,approved);
+  assert.throws(()=>checkRosterProjection({artists:poster.artists.toReversed()},release,approved),/poster order/);
+  const otherPoster=structuredClone(poster), otherRelease=structuredClone(release);
+  otherPoster.artists[0].id=otherRelease.artists[1].id='fixture-replacement';
+  assert.throws(()=>checkRosterProjection(otherPoster,otherRelease,approved),/selected roster/);
+  assert.throws(()=>checkRosterProjection(poster,otherRelease,approved),/release IDs/);
+  assert.throws(()=>checkRosterProjection(poster,{artists:[release.artists[0],{...release.artists[1],instagram:''}]},approved),/projections differ/);
 });
 
 test('delegation retries a refused resolver but rejects invalid, duplicate or conflicting DNS evidence',async()=>{
