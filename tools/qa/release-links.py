@@ -2,7 +2,7 @@
 import os
 import subprocess
 from urllib.parse import urlsplit
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 site = 'http://127.0.0.1:4251'
 server = subprocess.Popen(['node', 'tools/rehearse.mjs'],
@@ -23,7 +23,7 @@ def post(action, **values):
 
 
 def observe(req):
-    if req.method == 'POST' and req.post_data_json['action'] not in ['login', 'verify', 'load']:
+    if req.method == 'POST' and req.post_data_json['action'] not in ['login', 'verify', 'load', 'photo']:
         writes.append(req.post_data_json['action'])
 
 
@@ -64,33 +64,73 @@ try:
             for i, row in enumerate(draft['artists']):
                 row.update(name=f'Fixture {i}', profileOK=True, instagram=f'https://www.instagram.com/test_{i}/',
                            soundcloud=f'https://soundcloud.com/test_{i}' if i < 16 else '')
+            def portrait(colour):
+                jpeg = page.evaluate("""colour => {
+                    const c=document.createElement('canvas'); c.width=c.height=80;
+                    const ctx=c.getContext('2d'); ctx.fillStyle=colour; ctx.fillRect(0,0,80,80);
+                    return c.toDataURL('image/jpeg',0.85).split(',')[1];
+                }""",colour)
+                return post('upload',jpeg=jpeg)['id']
+            old_photo = portrait('red')
+            new_photo = portrait('blue')
+            hidden_photo = portrait('yellow')
+            draft['artists'][0].update(bio='Current public bio', photo=old_photo,
+                                       credit='Current public credit', photoOK=True)
+            draft['artists'][1].update(bio='Old artist biography')
             post('save', version=0, draft=draft)
             post('publish', version=1, stage='lineup')
             public = page.request.get(site + '/api/lineup').json()
             poster = page.request.get(site + '/lineup.json').json()
             a, b = draft['artists'][:2]
-            a.update(profileOK=False, website='https://private.invalid/', notes='Private memo')
+            a.update(profileOK=False, website='https://private.invalid/', notes='Private memo',
+                     bio='Private unreleased bio', credit='Private unreleased credit', photo=hidden_photo)
             b.update(name='Renamed fixture', instagram='https://www.instagram.com/replacement/',
-                     website='https://example.invalid/' + 'x' * 260 + '?one=1&two=2')
+                     website='https://example.invalid/' + 'x' * 260 + '?one=1&two=2',
+                     bio='Revised artist biography', photo=new_photo, photoOK=True, credit='New public credit')
             post('save', version=2, draft=draft)
             click('refresh')
             page.wait_for_selector('[data-act=refresh]:enabled')
             go('publish')
+            assert 'Not included in this release' in page.locator('#releaseCheck').inner_text()
+            assert page.locator('#releaseList').locator('[data-picture="'+hidden_photo+'"]').count() == 0
+            assert 'Private unreleased bio' not in page.locator('#releaseList').inner_html()
             click('confirmRelease')
             content = page.text_content('#pop')
             assert 'https://www.instagram.com/test_0/' in content, 'Missing the removed public URL'
             for value in ('https://soundcloud.com/test_0', 'https://www.instagram.com/test_1/',
                           b['instagram'], b['website'], 'Renamed fixture', 'Fixture 1'):
                 assert value in content, value
-            assert 'Private memo' not in content and 'private.invalid' not in content
+            for value in ('Current public bio', 'Current public credit', 'Old artist biography',
+                          'Revised artist biography', 'New public credit', 'Not included in this release'):
+                assert value in content, value
+            for value in ('Private memo', 'private.invalid', 'Private unreleased bio', 'Private unreleased credit', hidden_photo):
+                assert value not in page.locator('#pop').inner_html(), value
             assert not page.locator('#pop a').count()
             assert page.locator('#pop .link-change').count() == 4
+            # Two artist comparisons. Open only these to privately fetch the exact images.
+            profile_rows = page.locator('#pop [data-profile-review]')
+            assert profile_rows.count() == 2
+            assert page.locator('#pop img[data-review-picture]').count() == 2
+            for row in profile_rows.all():
+                row.locator('summary').click()
+            expect(page.locator('#pop [data-profile-review] img[src^="data:image/jpeg"]')).to_have_count(2)
+            for img in page.locator('#pop [data-profile-review] img').all():
+                img.wait_for(state='visible')
+                img.evaluate("im => im.decode()")
+                assert img.evaluate('im => im.naturalWidth') == 80
+            assert page.locator('#pop img[data-picture="'+old_photo+'"]').count() == 1
+            assert page.locator('#pop img[data-picture="'+new_photo+'"]').count() == 1
+            assert not page.locator('#pop img[data-picture="'+hidden_photo+'"]').count()
             check_widths(True)
             page.check('[name=approveRelease]')
             click('publish')
             assert page.evaluate('document.activeElement.name') == 'approveLinks'
             assert not writes
             page.check('[name=approveLinks]')
+            click('publish')
+            assert page.evaluate('document.activeElement.name') == 'approveProfiles'
+            assert not writes
+            page.check('[name=approveProfiles]')
             page.keyboard.press('Escape')
             page.wait_for_selector('#pop', state='hidden')
             check_widths()
@@ -98,10 +138,12 @@ try:
             assert page.request.get(site + '/lineup.json').json() == poster
             click('confirmRelease')
             assert not page.is_checked('[name=approveLinks]')
+            assert not page.is_checked('[name=approveProfiles]')
             page.check('[name=approveLinks]')
+            page.check('[name=approveProfiles]')
             click('publish')
             assert not writes
-            print('PASS exact changes, no private values, four widths, cancel and both confirmations')
+            print('PASS exact profile/link changes and portraits, withheld details, four widths, cancel and all confirmations')
 
             # Intercept the poster only. The saved release must not be written twice.
             page.route('**/lineup.json', lambda route: route.fulfill(json=poster), times=1)
@@ -116,6 +158,9 @@ try:
             assert current['revision'] == public['revision'] + 1 == current_poster['revision']
             assert 'instagram_url' not in current_poster['artists'][0]
             assert current_poster['artists'][1]['instagram_url'] == b['instagram']
+            released = {x['id']:x for x in current['artists']}
+            assert 'bio' not in released[a['id']] and 'photo' not in released[a['id']]
+            assert released[b['id']]['bio'] == b['bio'] and released[b['id']]['photo'].endswith(new_photo)
             page.route('**/api/lineup', lambda route: route.fulfill(content_type='text/html', body='Home'), times=1)
             page.click('#verifyFeeds')
             assert 'Guest' in verify('warning')
@@ -144,6 +189,7 @@ try:
             page.locator('[data-act=stage][data-val=hidden]').click()
             click('confirmRelease')
             assert not page.locator('[name=approveLinks]').count()
+            assert not page.locator('[name=approveProfiles]').count()
             assert 'hides all 40 public artist links' in page.text_content('#pop')
             page.check('[name=approveRelease]')
             click('publish')
@@ -159,6 +205,7 @@ try:
             click('confirmRelease')
             assert page.locator('#pop .link-change').count() == 40
             assert not page.locator('[name=approveLinks]').count()
+            assert not page.locator('[name=approveProfiles]').count()
             page.check('[name=approveRelease]')
             latest = post('load')
             latest['draft']['artists'][1]['instagram'] = 'https://www.instagram.com/other_fixture/'
