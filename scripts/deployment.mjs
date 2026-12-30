@@ -38,6 +38,34 @@ export function checkLaunchFeeds(poster,api,approved){
     throw Error('Initial release differs from approved Melbourne lineup. Inspect the revision and public fields.');
 }
 
+// Compare the actual responses used by the individual host checks, not a
+// second set of reads which could cross a publication. Do not print the
+// payload: a failing response might contain unintended fields.
+export function checkFeedAgreement(primary,fallback) {
+  for (const key of ['poster','api','withdrawn']) {
+    if (!isDeepStrictEqual(primary[key],fallback[key]))
+      throw Error('Public '+key+' differs between origins. Check the latest release and repeat after publication settles.');
+  }
+}
+
+// Later releases may update approved names, links and profile fields, but
+// the selected roster and compatibility poster order must remain stable.
+export function checkRosterProjection(poster,release,approved) {
+  const ids=approved.artists.map(a=>a.id);
+  if (!isDeepStrictEqual(poster.artists.map(a=>a.id),ids))
+    throw Error('Public roster IDs or poster order differ from the selected roster.');
+  const details=new Map(release.artists.map(a=>[a.id,a]));
+  if (details.size!==ids.length || !ids.every(id=>details.has(id)))
+    throw Error('Guest release IDs differ from the selected roster.');
+  for (const artist of poster.artists) {
+    const card=details.get(artist.id);
+    if (card.name!==artist.display_name ||
+        card.instagram!==(artist.instagram_url||'') ||
+        card.soundcloud!==(artist.soundcloud_url||''))
+      throw Error('Guest and compatibility artist projections differ.');
+  }
+}
+
 export async function verifyAsset(path,response,expected){
   const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   const mime=path.endsWith('.js')?['application/javascript','text/javascript']:['text/css'];
