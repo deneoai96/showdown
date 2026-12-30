@@ -1,0 +1,797 @@
+import {planRestore} from './restore.js';
+import {planRound,planFit} from './round-plan.js';
+import {linkReview,verifyPublicFeeds} from './release-review.js';
+import {trackPermissions} from './permissions.js';
+import {bulkPlan} from './bulk.js';
+import {draftPlan} from './recovery.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups} from './model.js';
+import {studio} from './studio.js';
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const btn=(action,label,cls='',val='',attr='')=>'<button type="button" class="'+cls+'" data-act="'+action+'" data-val="'+esc(val)+'" '+attr+'>'+label+'</button>';
+const check=(label,key,on)=>'<label class="check"><input type="checkbox" name="'+key+'" '+(on?'checked':'')+'>'+esc(label)+'</label>';
+const input=(label,key,v='',attr='')=>'<label>'+esc(label)+'<input name="'+key+'" value="'+esc(v)+'" '+attr+'></label>';
+const select=(key,choices,v,attr='')=>'<select name="'+key+'" '+attr+'>'+Object.entries(choices).map(([k,label])=>'<option value="'+esc(k)+'" '+(String(v)===k?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select>';
+const labels={name:'Artist name',city:'Home city',genres:'Sounds like',listen:'What to listen for',bio:'Artist bio',instagram:'Instagram profile',soundcloud:'SoundCloud profile',website:'Official website',spotify:'Spotify',credit:'Image credit'};
+const options={lineup:'Lineup',rounds:'Rounds',times:'Set times',hidden:'Withdraw'};
+const pages={home:'Overview',artists:'Artists',rounds:'Rounds',times:'Set times',publish:'Publish',studio:'Creative studio',history:'Activity'};
+const icons=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M5 21v-3a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v3M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0','M3 3h6v6H3zM3 15h6v6H3zM9 6h4v12H9M13 12h8','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2','M12 16V3M6 9l6-6 6 6M4 14v7h16v-7','M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h1','M3 12h4l3-8 4 16 3-8h4'];
+const rehearsal=location.hostname==='127.0.0.1';
+const review=new URLSearchParams(location.hash.slice(1)).get('review');
+if(review)history.replaceState(null,'',location.pathname);
+let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',search='',busy=false,restoreTarget=null,linkValue='';
+let groups=[...allGroups];
+const selection=()=>stage==='rounds'?groups:undefined;
+const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
+const cache=new Map();
+const when=t=>new Date(t).toLocaleString('en-AU',{timeZone:'Australia/Melbourne',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+const ready=(a)=>a.nameOK&&(a.profileOK||(!a.bio&&!a.listen&&!a.photo));
+const notice=(s,error=false)=>{
+ clearTimeout(timer);const n=pop.open?$('#modalmsg'):$('#alert');if(!n)return;
+ n.textContent=s;n.className=error?'error warn':'';timer=setTimeout(()=>{n.textContent=''},error?10500:4300);
+};
+const err=e=>notice(e.message||'Please try again.',true);
+async function api(action,fields={}){
+ const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),cache:'no-store',signal:AbortSignal.timeout(18000)});
+ const data=await response.json().catch(()=>({error:'Backstage is unavailable. Check the deployment.'}));
+ if(!response.ok||data.error){
+  const e=new Error(data.error||'Check the connection.');e.status=response.status;throw e;
+ }
+ if(rehearsal&&response.headers.has('X-Rehearsal-Code'))data.localCode=response.headers.get('X-Rehearsal-Code');
+ return data;
+}
+function gate(second=false,code=''){
+ state=null;d=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';search='';
+ root.innerHTML='<div class="gate"><form id="access"><a href="/" class="brand">SHOWDOWN</a><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Private access for the Melbourne organising team.')+'</p>'+
+ (rehearsal?'<p class="lime">Local rehearsal · no real email or publishing</p>':'')+
+ (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
+ '<button class="main full" type="submit">'+(second?'Open Backstage':'Send sign-in code')+'</button>'+
+ (second?btn('gate','Use another address','full'):'<p class="muted">Use an approved inbox. Anyone with access to a forwarded code may be able to sign in.</p>')+
+ '<div id="signerror" class="warn" role="alert"></div></form></div>';
+ $('#access').onsubmit=async e=>{
+  e.preventDefault();const form=e.target,b=form.querySelector('[type=submit]');b.disabled=true;
+  try{
+   const r=await api(second?'verify':'login',Object.fromEntries(new FormData(form)));
+   if(!second)gate(true,r.localCode||'');else {page='home';await load()}
+  }catch(e){if($('#signerror'))$('#signerror').textContent=e.message}finally{b.disabled=false}
+ };
+}
+function modal(title,body){
+ pop.innerHTML='<div class="row mb"><h2 id="dlgtitle">'+esc(title)+'</h2>'+btn('close','Close')+'</div><div class="stack tight">'+body+'<p id="modalmsg" role="alert"></p></div>';
+ if(!pop.open)pop.showModal();
+}
+function heading(title,lead,side=''){
+ return '<div class="row"><div><h1>'+esc(title)+'</h1><p class="lead">'+esc(lead)+'</p></div>'+side+'</div>';
+}
+function saveControls(){
+ const live=state.published;
+ return (dirty?btn('save','Save draft','main')+btn('discard','Discard'):'<span class="pill">'+(live.stage==='hidden'?'Lineup private':stageTitle(live)+' · v'+live.revision)+'</span>'+btn('refresh','Refresh'));
+}
+function mark(){
+ dirty=true;const el=$('#savebar');if(el)el.innerHTML=saveControls();
+}
+function update(x){
+ state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
+}
+async function load(){
+ update(await api('load'));stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
+}
+async function write(action,data={}){
+ const result=await api(action,{version:state.version,...data});
+ const secret=result.secret;update(result);return secret;
+}
+async function save(){
+ if(editing)applyEditor();
+ if(!dirty){render();notice('No changes to save.');return}
+ const clean=sanitise(d);
+ await write('save',{draft:clean});render();notice('Draft saved. Public release unchanged.');
+}
+const navShort={home:'Home',artists:'Artists',rounds:'Rounds',times:'Times',publish:'Publish',studio:'Studio',history:'Activity'};
+function nav(){
+ return Object.entries(pages).map(([key,name],i)=>btn('go','<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="'+icons[i]+'"/></svg><span class="wideLabel">'+name+'</span><span class="shortLabel">'+navShort[key]+'</span>',page===key?'selected':'',key,'aria-label="'+name+'"'+(page===key?' aria-current="page"':''))).join('');
+}
+function render(){
+ const live=state.published;
+ root.innerHTML='<div class="frame"><aside><div class="row"><div class="brand">SHOWDOWN<span>Backstage</span></div><div class="mobile">'+btn('logout',esc(state.actor)+' · Sign out')+'</div></div><nav aria-label="Workspace">'+nav()+'</nav><div class="end"><div class="flex mb"><b class="av">'+state.actor[0]+'</b><div><b>'+esc(state.actor)+'</b><small style="display:block">Owner</small></div></div>'+btn('logout','Sign out','full')+'</div></aside>'+
+ '<main><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
+ const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live)};
+ f[page]();
+ if(matchMedia('(max-width:840px)').matches){const nav=$('nav'),b=$('nav button.selected');nav.scrollLeft=Math.max(0,b.offsetLeft-60)}
+}
+const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
+const signalled=a=>!!inviteFor(a)?.suggestion;
+const jump=(key,text)=>btn('go',text,'',key);
+function home(){
+ const total=d.artists.length,cleared=d.artists.filter(a=>a.nameOK).length,grouped=d.artists.filter(a=>a.round).length,
+ timed=d.artists.filter(a=>a.end>a.start).length,waiting=d.artists.filter(signalled).length;
+ const metric=(title,n,tip)=>'<div class="card"><span class="eyebrow">'+title+'</span><span class="number">'+n+'<span class="muted"> / '+total+'</span></span><div class="track"><div style="width:'+100*n/total+'%"></div></div><div class="mt"><small>'+tip+'</small></div></div>';
+ const task=(label,hint,key)=>'<button class="item" data-act="go" data-val="'+key+'"><div><b>'+label+'</b><small>'+hint+'</small></div><span class="lime"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>';
+ $('#view').innerHTML='<div class="hero"><div><span class="tag lime">Sat 23 January &nbsp; / &nbsp; QQQ ST. Park</span><h1>Melbourne</h1><b>5 pm to 2 am &nbsp; · &nbsp; 25 DJs &nbsp; · &nbsp; 5 rounds</b></div><img src="/assets/championship.png" alt=""></div>'+
+ '<div class="grid3">'+metric('Lineup',cleared,'Names ready')+metric('Rounds',grouped,'Assigned DJs')+metric('Set times',timed,'Sets timed')+'</div>'+
+ '<div class="layout"><div class="card"><div class="row mb"><h3>Needs your attention</h3><span class="tag lime">Draft '+state.version+'</span></div>'+
+ task(waiting?waiting+' artist replies to review':'Artist profiles',d.artists.filter(a=>a.profileOK).length+' cards with approved details · '+state.invites.length+' open reviews','artists')+
+ task(grouped===25?'Check round assignments':'Assign '+(25-grouped)+' remaining DJs','Five groups of five · no automatic draw','rounds')+
+ task(timed===25?'Check the running order':'Prepare the timetable','9 hours available across two dates','times')+
+ task('Review your next release','Preview changes before making them public','publish')+'</div>'+
+ '<div class="card"><div class="row mb"><h3>Public view</h3><span class="pill">'+(state.published.stage==='hidden'?'Private':'v'+state.published.revision)+'</span></div>'+
+ (state.published.stage==='hidden'?'<p class="muted">The lineup has been withdrawn. Profile drafts and set times stay here.</p>':'<p>'+stageTitle(state.published)+' published '+when(state.published.publishedAt)+'</p>')+
+ '<div class="mt buttons">'+btn('go','Open publisher','main','publish')+'<a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div><div class="mt"><span class="eyebrow">Last change</span>'+historyRow(state.history[0])+'</div></div></div>';
+}
+function historyRow(h){
+ return h?'<div class="line"><div><b>'+esc(h.action)+'</b><small>'+esc(h.actor)+' · '+when(h.changed)+'</small></div>'+(h.released?btn('past','v'+h.revision,'',h.revision):'')+'</div>':'<p class="muted">Melbourne roster and public artist links imported.</p>';
+}
+function activity(){
+ $('#view').innerHTML=heading('Activity','The latest 80 changes. Open an earlier release to compare it with today’s draft.')+'<div class="card">'+state.history.map(historyRow).join('')+'<div class="line"><b>Original Melbourne lineup</b>'+btn('past','v'+state.initialRevision,'',state.initialRevision)+'</div></div>';
+}
+const byId=id=>d.artists.find(a=>a.id===id);
+function artists(){
+ $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.',btn('paste','Bulk update'))+
+ '<div class="flex"><input class="grow" id="find" type="search" value="'+esc(search)+'" aria-label="Find an artist" placeholder="Name, city or sound">'+select('filter',{'':'All artists',check:'Needs review',waiting:'Waiting for artist',reply:'Artist replied',mine:'Assigned to me',approved:'Profile approved'},filter,'aria-label="Filter artists"')+'</div><div class="card" id="roster"></div>';
+ $('#find').oninput=e=>{search=e.target.value;roster()};$('[name=filter]').onchange=e=>{filter=e.target.value;roster()};roster();
+}
+function roster(){
+ const list=d.artists.filter(a=>[a.name,a.genres,a.city].join(' ').toLowerCase().includes(search.trim().toLowerCase())&&(!filter||
+ ({check:!ready(a)||!a.profileOK,waiting:inviteFor(a)&&!signalled(a),reply:signalled(a),mine:a.owner===state.actor,approved:a.profileOK})[filter]));
+ $('#roster').innerHTML='<span class="eyebrow">'+list.length+' of 25 artists</span>'+list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner].filter(Boolean).join(' · ')||'Melbourne 2027')+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'lime':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Name only')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join('');
+}
+const profileInputs=a=>Object.entries(fields).map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
+function profileForm(a,artist=false){
+ return '<div class="editor"><form class="card stack tight" id="profile"><h3>Artist details</h3>'+profileInputs(a)+
+ '<label>Portrait · JPEG, PNG or WebP<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label><p class="muted">We crop the centre to a square. Use only approved photography.</p>'+btn('clearPhoto','Remove portrait')+
+ '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
+ (artist?check('I approve these details and have permission to share the image.','approve',false)+btn('submitArtist','Send for organiser review','main'):
+ '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for use','photoOK',a.photoOK)+
+ '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+btn('apply','Apply to draft','main'))+
+ '</form><div class="stack"><div class="preview" id="artistPreview"></div><div id="follow"></div></div></div>';
+}
+function drawPreview(){
+ const p=Object.fromEntries(new FormData($('#profile')));
+ $('#artistPreview').innerHTML='<div class="row mb"><span class="brand">SHOWDOWN</span><span class="tag">Card preview</span></div><div class="sleeve">'+(picture?'<img src="data:image/jpeg;base64,'+picture+'" alt="">':'')+'<h2>'+esc(p.name||'Artist')+'</h2></div>'+
+ (picture?'<small>'+esc(p.credit)+'</small>':'')+'<p class="tag">'+esc([p.city,p.genres].filter(Boolean).join(' / '))+'</p><p>'+esc(p.bio)+'</p>'+
+ (p.listen?'<p class="eyebrow">What to listen for</p><p>'+esc(p.listen)+'</p>':'')+'<div class="buttons mt">'+['instagram','soundcloud','spotify','website'].filter(k=>p[k]).map(k=>'<span class="pill">'+labels[k]+' <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span>').join('')+'</div>';
+}
+async function convert(file){
+ if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12000000)throw Error('Use a JPEG, PNG or WebP under 12 MB.');
+ const bmp=await createImageBitmap(file);const sz=Math.min(bmp.width,bmp.height);
+ const c=document.createElement('canvas');c.width=c.height=Math.min(900,sz);c.getContext('2d').drawImage(bmp,(bmp.width-sz)/2,(bmp.height-sz)/2,sz,sz,0,0,c.width,c.height);bmp.close();
+ for(const q of [.89,.78,.66,.52,.38]){const s=c.toDataURL('image/jpeg',q).split(',')[1];if(s.length<292000)return s}
+ throw Error('Choose a less detailed image.');
+}
+let photoId='',changedImage=false,reading=false;
+async function bindProfile(a,provided=''){
+ photoId=a.photo||'';picture=provided;changedImage=false;
+ const f=$('#profile'),file=$('#file'),status=$('#permissionStatus');
+ const permissions=trackPermissions(a,!!review);
+ let portrait=photoId,sequence=0;
+ f.onsubmit=e=>e.preventDefault();
+ f.checkPermissions=(target)=>{
+  const values=Object.fromEntries(new FormData(f));
+  const {flags,pending,changed,invalid}=permissions(values,portrait,target?.name,target?.checked);
+  for(const [key,ok] of Object.entries(flags))f.elements[key].checked=ok;
+  const labels={nameOK:'name',profileOK:'profile',photoOK:'image and credit'};
+  const message=invalid?'Fix invalid details before approving.':
+   pending.length?(review?'Details changed. Confirm the updated card before sending.':
+   'Review required for '+pending.map(k=>labels[k]).join(', ')+'.'):'';
+  if(status.textContent!==message)status.textContent=message;
+  if(review)return;
+  // A failed save can leave the form open over a newer in-memory draft.
+  // Reapply it on retry even if all edits were reverted to the opening values.
+  editing=byId(current)!==a||changed||values.owner!==a.owner||values.notes.normalize('NFC').trim()!==a.notes;
+  const next=editing||JSON.stringify(d)!==JSON.stringify(state.draft);
+  if(dirty!==next){dirty=next;$('#savebar').innerHTML=saveControls()}
+ };
+ f.oninput=e=>{
+  if(e.target===file)return;
+  f.checkPermissions(e.target);
+  if(Object.hasOwn(fields,e.target.name))drawPreview();
+ };
+ f.clearPortrait=()=>{
+  if(reading)throw Error('Wait for the image to finish.');
+  picture='';photoId='';portrait='';changedImage=false;file.value='';
+  f.checkPermissions();drawPreview();
+ };
+ file.onchange=async()=>{
+  if(!file.files.length)return;
+  reading=true;file.disabled=true;
+  try{
+   const jpeg=await convert(file.files[0]);
+   if(!f.isConnected)return;
+   picture=jpeg;changedImage=true;photoId='';
+   // A local selection has a distinct identity even before it is uploaded.
+   portrait=++sequence;f.checkPermissions();drawPreview();
+  }catch(ex){file.value='';if(f.isConnected)err(ex)}
+  finally{reading=false;file.disabled=false}
+ };
+ drawPreview();if(photoId&&!provided){const id=photoId;const r=cache.get(id)|| (await api('photo',{id})).jpeg;
+ if(f.isConnected&&id===photoId){picture=r;cache.set(id,r);drawPreview()}}
+}
+function applyEditor(){
+ const f=$('#profile');if(!f)return;
+ if(reading||changedImage)throw Error('Wait for the portrait to finish processing.');
+ f.checkPermissions();
+ const p=Object.fromEntries(new FormData(f));const a=byId(current);
+ const r={...a,...profile({...p,photo:photoId}),owner:p.owner,notes:p.notes};
+ for(const k of ['nameOK','profileOK','photoOK'])r[k]=!!p[k];
+ const copy=structuredClone(d);Object.assign(copy.artists.find(x=>x.id===a.id),r);
+ d=sanitise(copy);editing=false;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+}
+async function prepareEditor(){
+ if(reading)throw Error('Wait for the image to finish.');
+ if(changedImage){
+  const file=$('#file');
+  file.disabled=true;
+  try{photoId=(await api('upload',{jpeg:picture})).id;cache.set(photoId,picture);changedImage=false}
+  finally{file.disabled=false}
+ }
+}
+async function edit(id){
+ current=id;const a=byId(id),inv=inviteFor(a);
+ $('#view').innerHTML='<div class="row">'+btn('back','← All artists')+'<span class="tag">Profile studio</span></div>'+profileForm(a);
+ $('#follow').innerHTML='<div class="card stack tight"><h3>Private artist check</h3><p class="muted">Anyone with the link can review this card and send one suggestion. It expires in seven days. No automatic messages.</p>'+
+ (inv?(inv.suggestion?'<small>Reply received · waiting for your review</small>':'<small>Expires '+when(inv.expires)+'</small>')+(inv.suggestion?btn('suggestion','Review reply','main'):btn('invite','Replace link'))+btn('revoke','Close link','danger'):btn('invite','Create private link'))+'</div>';
+ window.scrollTo(0,0);await bindProfile(a);
+}
+async function guestForm(){
+ const r=await api('artistRead',{token:review});root.innerHTML='<main style="max-width:1100px;margin:auto;padding-top:34px"><div class="brand">SHOWDOWN</div><h1 class="mt">Your artist card</h1><p class="lead mb">Check your details for Melbourne. Your edits go to the organisers for review. Only submit once you’re happy with the card.</p>'+profileForm(r.profile,true)+'</main>';await bindProfile(r.profile,r.jpeg);
+}
+const roundChoices={'':'Unassigned',1:'Round 1',2:'Round 2',3:'Round 3',4:'Round 4',5:'Round 5'};
+let pendingSlot=null;
+function focusArtist(id){
+ const button=all('[data-act=place]').find(b=>b.dataset.val===id);
+ button?.focus();
+}
+function slotText(slot){
+ const group=roundChoices[slot.round||''];
+ const time=slot.start!=null||slot.end!=null?stamp(slot.start)+' to '+stamp(slot.end):'No set time';
+ return '<b>'+esc(group)+'</b><br>'+esc(time);
+}
+function slotChanges(rows){
+ return '<ul class="bulk-list">'+rows.map(row=>'<li class="tile"><h3>'+esc(row.name)+'</h3>'+
+    '<div class="bulk-diff"><span><small>Before</small>'+slotText(row.from)+'</span>'+
+    '<span><small>After</small>'+slotText(row.to)+'</span></div></li>').join('')+'</ul>';
+}
+let pendingFit=null;
+function reviewFit(){
+ const plan=planFit(d);
+ const count=plan.changes.length;
+ pendingFit={source:d,snapshot:JSON.stringify(d),count};
+ modal(count?'Review set times':'Times already match',
+  '<p>'+count+(count===1?' change':' changes')+' / '+plan.locks.length+' locked / '+plan.spare+' min spare after final checks and awards.</p>'+
+  '<p>Melbourne time. '+(count?'Changes stay in this tab until you save the draft. Publishing is separate.':'No times will change.')+'</p>'+
+  (plan.locks.length?'<h3>Fixed slots</h3><ul class="bulk-list">'+plan.locks.map(lock=>
+   '<li class="tile"><h3>'+esc(lock.name)+'</h3>'+slotText(lock.slot)+
+   (lock.wait?'<p class="warn">'+lock.wait+' min wait beyond the required gap</p>':'')+'</li>').join('')+'</ul>':'')+
+  (count?'<h3>Unlocked changes</h3>'+slotChanges(plan.changes)+
+   '<div class="buttons">'+btn('close','Cancel')+btn('confirmFit','Apply '+count+(count===1?' change':' changes'),'main')+'</div>':''));
+ pop.scrollTop=0;
+ $('#dlgtitle').tabIndex=-1;
+ $('#dlgtitle').focus();
+}
+function placeArtist(command,confirmed=false){
+ const plan=planRound(d.artists,command);
+ if(confirmed&&(!pendingSlot||pendingSlot.source!==d||!plan?.review||
+    JSON.stringify(plan.changes)!==JSON.stringify(pendingSlot.changes))){
+  throw Error('The slots changed. Close this review and check the current draft.');
+ }
+ if(!plan){pop.close();return}
+ if(plan.review&&!confirmed){
+  pendingSlot={source:d,command,changes:plan.changes};
+  const clear=command.kind==='move';
+  modal(clear?'Clear this set time?':'Exchange these slots?',
+   '<p class="warn">'+(clear?'This move clears the existing time. You will need to enter a new time before publishing the schedule.':
+    'Each artist takes the other position and its set time, including any unset times.')+'</p>'+
+   '<p>Melbourne time. Changes stay in this tab until you save the draft.</p>'+
+   slotChanges(plan.changes)+
+   '<div class="buttons">'+btn('close','Cancel')+btn('confirmSlot',clear?'Clear time and move':'Swap slots','main')+'</div>');
+  pop.scrollTop=0;
+  $('#dlgtitle').tabIndex=-1;
+  $('#dlgtitle').focus();
+  return;
+ }
+ pendingSlot=null;
+ d.artists=plan.artists;
+ dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+ $('#savebar').innerHTML=saveControls();
+ if(pop.open)pop.close();
+ rounds();
+ focusArtist(command.id);
+ if(confirmed)notice(dirty?'Slots updated in this tab. Save draft when ready.':'Matches the saved draft.');
+}
+function slotCard(a,i,group){
+ const arrow=(kind,label,glyph,other)=>btn(kind,glyph,'mini',a.id,
+  'aria-label="Move '+esc(a.name)+' '+label+'"'+(!other||other.locked||a.locked?' disabled':''));
+ return '<div class="slot" draggable="'+(!a.locked)+'" data-dj="'+a.id+'"><strong>'+esc(a.name)+'</strong>'+
+  '<small>'+(a.locked?'Locked \u00b7 ':'')+esc(stamp(a.start))+'</small><div class="buttons">'+
+  arrow('up','up','\u2191',group[i-1])+arrow('down','down','\u2193',group[i+1])+
+  btn('place','Edit','mini',a.id,'aria-label="Edit placement for '+esc(a.name)+'"'+(a.locked?' disabled':''))+'</div></div>';
+}
+function rounds(){
+ const free=d.artists.filter(a=>!a.round);
+ $('#view').innerHTML=heading('Round builder','Use the crew’s confirmed groups. Tap a name or drag a DJ into a round. Review any change to set times before applying it.')+
+ '<div class="card" data-group="0"><div class="row mb"><h3>Unassigned · '+free.length+'</h3>'+jump('times','Set times <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg>')+'</div><div class="pool">'+
+ (free.map(a=>btn('place',esc(a.name),'',a.id,'draggable="'+(!a.locked)+'" data-dj="'+a.id+'"'+(a.locked?' disabled':''))).join('')||'<span class="lime">All DJs assigned</span>')+'</div></div>'+
+ '<div class="slots">'+[1,2,3,4,5].map(i=>{
+  const list=d.artists.filter(a=>a.round===i);
+  return '<section class="group" data-group="'+i+'"><div class="row"><b class="tag">Round '+i+'</b><b class="'+(list.length===5?'lime':'muted')+'">'+list.length+'/5</b></div>'+
+   list.map(slotCard).join('')+
+   (list.length<5?btn('pick','+ Assign','',i):'')+'</section>';
+ }).join('')+'</div><p class="muted">Arrows swap positions and set times. Locks protect fixed slots. Guests see alphabetical groups until set times are published.</p>';
+ let dragging=null;
+ const format='application/x-showdown-artist';
+ all('[data-dj]').forEach(el=>{
+  el.ondragstart=e=>{
+   if(!el.draggable||busy||pop.open){e.preventDefault();return}
+   dragging=el.dataset.dj;
+   e.dataTransfer.setData(format,dragging);
+   e.dataTransfer.effectAllowed='move';
+  };
+  el.ondragend=()=>{dragging=null};
+ });
+ all('[data-group]').forEach(el=>{
+  el.ondragover=e=>{if(dragging)e.preventDefault()};
+  el.ondrop=e=>{
+   e.preventDefault();
+   const id=dragging;dragging=null;
+   if(!id||busy||pop.open||e.dataTransfer.getData(format)!==id)return;
+   try{placeArtist({kind:'move',id,round:+el.dataset.group})}catch(ex){err(ex)}
+  };
+ });
+}
+function placement(a){
+ const others=Object.fromEntries(d.artists.filter(x=>x.id!==a.id&&!x.locked).map(x=>[x.id,x.name+(x.round?' · R'+x.round:' · Unassigned')]));
+ modal(a.name,'<label>Place in'+select('newRound',roundChoices,a.round||'')+'</label>'+btn('move','Move artist','main',a.id)+
+ '<label>Or exchange slots with'+select('other',{'':'Choose an artist',...others},'')+'</label>'+btn('swap','Swap both placements and times','',a.id));
+}
+const mins=m=>Number.isInteger(m)?String(Math.floor((m+1020)%1440/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'):'';
+function minutes(v){if(!v)return undefined;const [h,m]=v.split(':').map(Number);return (h*60+m-1020+1440)%1440}
+const knobNames={length:'Set length',change:'Changeover',reset:'Round reset',welcome:'Welcome',awards:'Awards'};
+function stats(){
+ const left=540-d.length*25-d.change*20-d.reset*5-d.welcome-d.awards;
+ const errors=issues(d,'times');
+ $('#budget').innerHTML='<div class="row"><div><span class="eyebrow">If all sets are '+d.length+' min</span><h2 class="'+(left<0?'warn':'lime')+'">'+(left<0?-left+' min over':left+' min spare')+'</h2></div><div><span class="eyebrow">Sets entered</span><h2>'+d.artists.filter(a=>a.end>a.start).length+' / 25</h2></div>'+btn('arrange','Fit unlocked sets','main')+'</div>'+
+ '<p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p>';
+ $('#checks').innerHTML=errors.length?'<details class="errors"><summary>'+errors.length+' timing or approval checks · review before publishing</summary><p class="mt">'+errors.map(esc).join('<br>')+'</p></details>':'<p class="lime">Timetable fits · '+(540-Math.max(...d.artists.map(a=>a.end))-d.awards-d.reset)+' minutes spare after final checks and awards</p>';
+}
+function times(){
+ const allocated=d.artists.filter(a=>a.round);
+ $('#view').innerHTML=heading('Set times','Saturday 23 January 5 pm to Sunday 24 January 2 am, Melbourne time. Enter minutes below.',jump('rounds','Edit groups'))+
+ '<div class="card stack"><div class="timings">'+Object.entries(knobs).map(([k,[lo,hi]])=>input(knobNames[k],k,d[k],'type="number" data-knob min="'+lo+'" max="'+hi+'"')).join('')+'</div><div id="budget"></div><div id="checks"></div></div>'+
+ (!allocated.length?'<div class="card"><h3>Waiting for round groups</h3><p class="muted mt">Assign the 25 DJs before fitting their sets. You can test the time budget above now.</p></div>':'')+
+ [1,2,3,4,5].map(i=>{
+  const group=allocated.filter(a=>a.round===i);if(!group.length)return '';
+  return '<div class="card"><div class="row mb"><h3>Round '+i+'</h3><span class="tag">Start &nbsp; / &nbsp; End &nbsp; / &nbsp; Lock</span></div>'+
+   group.map(a=>'<div class="set" data-set="'+a.id+'"><strong>'+esc(a.name)+'<small>'+stamp(a.start)+' to '+stamp(a.end)+'</small></strong>'+
+   ['start','end'].map(k=>'<input type="time" aria-label="'+esc(a.name)+' '+k+'" value="'+mins(a[k])+'" data-time="'+k+'" '+(a.locked?'disabled':'')+'>').join('')+
+   '<label class="check"><input type="checkbox" aria-label="Lock '+esc(a.name)+'" '+(a.locked?'checked':'')+'></label></div>').join('')+'</div>';
+ }).join('')+
+ '<div class="buttons">'+btn('sheet','Print private running sheet')+jump('publish','Go to publisher')+'</div>';
+ all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;mark();stats()});
+ all('[data-set]').forEach(row=>{
+  const a=byId(row.dataset.set);
+  row.querySelector('[type=checkbox]').onchange=e=>{a.locked=e.target.checked;mark();times()};
+  row.querySelectorAll('[data-time]').forEach(el=>el.onchange=()=>{
+   a[el.dataset.time]=minutes(el.value);
+   row.querySelector('small').textContent=stamp(a.start)+' to '+stamp(a.end);mark();stats();
+  });
+ });stats();
+}
+function sheet(){
+ const sheet=document.createElement('div');sheet.id='printsheet';sheet.innerHTML='<h2>SHOWDOWN / Crew only</h2><p>Melbourne · Jan 23–24 · Draft '+state.version+(dirty?' + unsaved':'')+' · Printed '+when(Date.now())+'</p>'+
+ d.artists.slice().sort((a,b)=>(a.start??999)-(b.start??999)).map(a=>'<div class="line"><strong>'+stamp(a.start)+' to '+stamp(a.end)+'</strong><b>R'+(a.round||'?')+' · '+esc(a.name)+'</b><span>'+esc(a.notes)+'</span></div>').join('');
+ document.body.append(sheet);window.print();sheet.remove();
+}
+const publicTime=t=>t?stamp((Date.parse(t)-Date.parse('2027-01-23T06:00:00Z'))/60000):'';
+function diff(next,live){
+ const diffs=[];
+ if(next.stage!==live.stage)diffs.push('Visibility · '+live.stage+' → '+next.stage);
+ if(next.notice!==live.notice)diffs.push('Announcement · '+(next.notice||'removed'));
+ for(const a of next.artists){
+  const old=live.artists.find(x=>x.id===a.id);
+  if(!old){diffs.push('Add '+a.name);continue}
+  const keys=[...new Set([...Object.keys(a),...Object.keys(old)])].filter(k=>a[k]!==old[k]);
+  if(keys.length)diffs.push(a.name+' · '+keys.map(k=>['start','end'].includes(k)?k+' '+(publicTime(old[k])||'hidden')+' → '+(publicTime(a[k])||'hidden'):k==='round'?'round '+(old.round||'hidden')+' → '+(a.round||'hidden'):k).join(', '));
+ }
+ for(const a of live.artists)if(!next.artists.some(x=>x.id===a.id))diffs.push('Remove '+a.name);
+ return diffs;
+}
+function preview(pub){
+ if(pub.stage==='hidden')return '<p class="warn">The public lineup, profiles, set times and portraits will be hidden.</p>';
+ return (pub.notice?'<div class="tile mb">'+esc(pub.notice)+'</div>':'')+pub.artists.map(a=>'<details><summary class="line"><b>'+esc(a.name)+'</b><small>'+(a.round?'Round '+a.round+' · ':'')+(a.start?publicTime(a.start)+' to '+publicTime(a.end):'Times hidden')+'</small></summary><div class="tile stack tight">'+
+ (a.photo?'<img loading="lazy" width="140" alt="Approved portrait" data-picture="'+a.photo.split('=')[1]+'">':'')+
+ Object.entries(labels).filter(([k])=>a[k]&&k!=='name').map(([k,l])=>'<div><span class="tag">'+l+'</span><p>'+esc(a[k])+'</p></div>').join('')+(!a.bio&&!a.genres&&!a.photo?'<p>Artist card · no bio or image</p>':'')+'</div></details>').join('');
+}
+function portraits(){
+ all('[data-picture]').forEach(async el=>{const id=el.dataset.picture;try{const jpeg=cache.get(id)||(await api('photo',{id})).jpeg;cache.set(id,jpeg);el.src='data:image/jpeg;base64,'+jpeg}catch{el.alt='Image preview unavailable'}});
+}
+function groupPicker(){
+ if(stage!=='rounds')return '';
+ return '<div class="tile stack tight"><div class="row"><b>Rounds visible to guests</b>'+btn('allRounds',groups.length===5?'Clear selection':'Select all','mini')+'</div>'+
+ '<div class="expose">'+allGroups.map(n=>'<label><input type="checkbox" data-reveal="'+n+'" '+(groups.includes(n)?'checked':'')+'><span>Round '+n+'</span><small>'+d.artists.filter(a=>a.round===n).length+' / 5 DJs</small></label>').join('')+'</div>'+
+ '<small>Only checked groups will appear. Everyone else stays on the lineup without a round or time.</small></div>';
+}
+function reviewLinks(plan,final=false){
+ if(!plan.rows.length)return '';
+ if(plan.withdrawal)return '<p class="warn">Withdrawing the lineup hides all '+plan.removed+' public artist links.</p>';
+ const counts=[plan.removed+' removed',plan.replaced+' replaced',plan.added+' added'].join(' \u00b7 ');
+ const rows=plan.rows.map(({field,from,to,name,previous})=>
+  '<li class="tile link-change"><h3>'+esc(name)+'</h3>'+
+  (previous&&previous!==name?'<small>Currently listed as '+esc(previous)+'</small>':'')+
+  '<p><b>'+esc(labels[field])+'</b> \u00b7 '+(!to?'Removed':from?'Replaced':'Added')+'</p>'+
+  '<div class="bulk-diff"><span><small>Public now</small><bdi>'+esc(from||'No link')+'</bdi></span>'+
+  '<span><small>After release</small><bdi>'+esc(to||'No link')+'</bdi></span></div></li>'
+ ).join('');
+ const title='<b class="'+(plan.confirm?'warn':'lime')+'">Artist links</b> <span>'+counts+'</span>';
+ const list='<ul class="bulk-list link-list">'+rows+'</ul>';
+ if(!final)return '<details class="mt link-details"><summary>'+title+'</summary>'+list+'</details>';
+ return '<section class="stack tight"><div>'+title+'</div>'+list+
+  (plan.confirm?check('I reviewed the public links being removed or replaced.','approveLinks',false):'')+'</section>';
+}
+
+async function checkFeeds(saved=false){
+ const result=$('#feedResult'),button=$('#verifyFeeds'),pub=state.published;
+ const prefix=(rehearsal?'Rehearsal ':'')+'Revision '+pub.revision+(saved?' saved. ':'. ');
+ result.dataset.result='checking';result.className='muted';
+ result.textContent=prefix+'Checking guest and poster feeds\u2026';
+ button.disabled=true;
+ const {guide,poster,ok}=await verifyPublicFeeds(pub);
+ if(!result.isConnected||state?.published!==pub)return;
+ result.dataset.result=ok?'ok':'warning';
+ result.className=ok?'lime':'warn';
+ result.textContent=prefix+'Guest feed '+guide+'. Poster '+poster+'. '+
+  (ok?'Devices refresh separately.':'Check again or refresh Backstage before another release.');
+ button.disabled=false;
+}
+function publish(){
+ const live=state.published;
+ $('#view').innerHTML=heading('Publisher','Review the exact fields guests will see. Selecting an earlier stage hides anything from the later stages.')+
+ '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
+ '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds.</p>'+
+ '<button id="verifyFeeds" type="button">Check feeds</button></div>'+
+ input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
+ '<div class="tabs">'+Object.entries(options).map(([k,name])=>btn('stage',name,stage===k?'selected':'',k)).join('')+'</div>'+groupPicker()+'<div id="releaseCheck"></div></div><div id="releaseList" class="card"></div>';
+ $('#verifyFeeds').onclick=()=>checkFeeds();
+ all('[data-reveal]').forEach(el=>el.onchange=()=>{groups=all('[data-reveal]:checked').map(v=>Number(v.dataset.reveal));publicationCheck();$('[data-act=allRounds]').textContent=groups.length===5?'Clear selection':'Select all'});
+ $('[name=notice]').oninput=e=>{d.notice=e.target.value;mark();publicationCheck()};publicationCheck();
+}
+function publicationCheck(){
+ const out=$('#releaseCheck'),list=$('#releaseList');list.hidden=true;list.innerHTML='';
+ const errs=issues(d,stage,selection());
+ if(errs.length){out.innerHTML='<div class="errors"><b>'+errs.length+' checks remaining</b><p class="mt">'+errs.map(esc).join('<br>')+'</p></div>';return}
+ let next;try{next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection())}catch(e){out.textContent=e.message;return}
+ const changes=diff(next,state.published);
+ out.innerHTML='<div class="row"><b>'+changes.length+' changes to review</b>'+(dirty?btn('save','Save draft first','main'):changes.length?btn('confirmRelease',stage==='hidden'?'Withdraw lineup':'Review release',stage==='hidden'?'danger':'main'):'<span class="pill">Up to date</span>')+'</div>'+
+ reviewLinks(linkReview(state.published,next))+
+ (changes.length?'<details class="mt"><summary>Compare with public version</summary><p class="mt">'+changes.map(esc).join('<br>')+'</p></details>':'');
+ list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits();
+}
+async function published(){
+ await write('publish',{stage,releasedRounds:selection()});pop.close();render();
+ // Verification is read-only. A slow feed must not lock the editor.
+ $('#feedResult').scrollIntoView({block:'nearest'});
+ void checkFeeds(true);
+}
+function currentRestore(){
+ const {past,source,snapshot}=restoreTarget;
+ if(source!==d||snapshot!==JSON.stringify(d))throw Error('Draft changed. Reopen Activity.');
+ return planRestore(d,past,past.revision);
+}
+function reviewRestore(){
+ const {past}=restoreTarget;
+ const {changes:details,permissions,locks,cleared}=currentRestore();
+ const pair=(before,after)=>'<div class="bulk-diff"><span><small>Before</small>'+before+
+  '</span><span><small>After</small>'+after+'</span></div>';
+ const value=(a,k)=>k==='photo'?(a.photo?'Portrait on file':'No portrait'):esc(a[k]||'Blank');
+ modal('Review revision '+past.revision,
+  '<p>'+esc(stageTitle(past))+' · Melbourne time. This copy stays in this tab until saved. The public release stays as it is.</p>'+
+  '<div class="bulk-counts">'+[[permissions,'Approvals cleared'],[locks,'Locks removed'],[cleared,'Profile fields cleared']]
+   .map(([n,label])=>'<span><strong>'+n+'</strong>'+label+'</span>').join('')+'</div>'+
+  '<p>All 25 artists need fresh approval. Private notes, owners and timing settings stay in place. '+
+  (past.stage==='times'?'Set times restore the published running order.':'Only published rounds are copied. All set times are removed.')+'</p>'+
+  (d.notice===past.notice?'':'<div class="tile"><h3>Announcement</h3>'+pair(esc(d.notice||'Blank'),esc(past.notice||'Blank'))+'</div>')+
+  '<ul class="bulk-list">'+details.map(({from,to,changed,slot,position})=>
+   '<li class="tile"><h3>'+esc(from.name)+'</h3>'+
+   (from.locked?'<p class="warn">Removes slot lock</p>':'')+
+   (position?'<p>Running order '+position.before+' → '+position.after+'</p>':'')+
+   (slot?pair(slotText(from),slotText(to)):'')+
+   changed.map(k=>'<p class="mt">'+(labels[k]||'Portrait')+'</p>'+
+    pair(value(from,k),k==='photo'&&to.photo?'Earlier portrait':value(to,k))).join('')+'</li>').join('')+'</ul>'+
+  '<div class="buttons">'+btn('close','Cancel')+btn('confirmRestore','Copy to draft for reapproval','main')+'</div>');
+ pop.scrollTop=0;
+ $('#dlgtitle').tabIndex=-1;
+ $('#dlgtitle').focus();
+}
+function restore(){
+ const {past}=restoreTarget;
+ d=currentRestore().next;
+ stage=past.stage;groups=[...(past.releasedRounds||allGroups)];page='artists';
+ restoreTarget=null;filter='';search='';mark();pop.close();render();
+ notice('Earlier release copied to this tab. Check approvals before saving.');
+}
+function cleanOnly(){if(dirty)throw Error('Save or discard your current draft first.')}
+let bulkReview=null;
+function paste(text='',line){
+ bulkReview=null;
+ modal('Bulk update',
+  '<p id="pasteHelp">Paste one spreadsheet row per artist, without headings. Use tabs between columns. Blank cells keep the current value.</p>'+
+  '<ol class="bulk-columns"><li>Artist name</li><li>City</li><li>Genres</li><li>Round 1 to 5</li></ol>'+
+  '<label for="paste">Spreadsheet rows</label><textarea id="paste" rows="8" aria-describedby="pasteHelp" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>'+
+  '<p class="muted">Preview changes before applying them to this tab. Nothing is saved or published here.</p>'+
+  btn('import','Preview changes','main'));
+ const area=$('#paste');
+ area.value=text;
+ pop.scrollTop=0;
+ area.focus();
+ if(line){
+  const lines=area.value.split('\n');
+  const start=lines.slice(0,line-1).reduce((sum,row)=>sum+row.length+1,0);
+  area.setSelectionRange(start,start+lines[line-1].length);
+  area.scrollTop=(line-1)*parseFloat(getComputedStyle(area).lineHeight||'24');
+ }
+}
+function bulkCard(row){
+ const fields=row.fields.map(({key,from,to})=>{
+  const label=key==='round'?'Round':key==='city'?'City':'Genres';
+  return '<div><b>'+label+'</b><div class="bulk-diff"><span><small>Before</small>'+esc(from??'')+
+   (!from?'Blank':'')+'</span><span><small>After</small>'+esc(to)+'</span></div></div>';
+ }).join('');
+ return '<li class="tile stack tight"><h3><small>Row '+row.line+'</small> '+esc(row.name)+'</h3>'+fields+
+  (row.reset?'<p class="warn">Profile approval will be cleared.</p>':'')+
+  (row.slot?'<p class="warn">Clears '+esc(stamp(row.slot.start))+' to '+esc(stamp(row.slot.end))+' \u00b7 Melbourne time</p>':'')+'</li>';
+}
+function reviewBulk(){
+ const text=$('#paste').value;
+ const plan=bulkPlan(d,text);
+ const {changes,unchanged,errors}=plan;
+ const slots=changes.filter(row=>row.slot).length;
+ const resets=changes.filter(row=>row.reset).length;
+ bulkReview={text,plan,source:d};
+ const edit=btn('editBulk','Edit rows');
+ const same=unchanged.length?'<details class="bulk-same"><summary>Unchanged \u00b7 '+unchanged.length+'</summary><ul>'+
+  unchanged.map(row=>'<li>Row '+row.line+' \u00b7 '+esc(row.name)+'</li>').join('')+'</ul></details>':'';
+ if(errors.length){
+  modal('Check your rows','<p>Nothing changed. Fix the flagged rows and preview the whole batch again.</p>'+
+   '<ul class="bulk-list">'+errors.map(e=>'<li class="tile">'+(e.line?btn('fixRow','Edit row '+e.line,'',e.line):'')+
+    '<p>'+esc(e.message)+'</p></li>').join('')+'</ul>'+edit);
+ }else if(!changes.length){
+  modal('No changes','<p>The pasted values match this draft. Approvals and set times are unchanged.</p>'+same+edit);
+ }else{
+  modal('Review bulk update',
+   '<div class="bulk-counts"><span><strong>'+changes.length+'</strong> Artists changing</span><span><strong>'+resets+'</strong> Approvals cleared</span>'+
+    '<span><strong>'+slots+'</strong> Slots cleared</span></div>'+
+   '<p>Changes stay in this tab until you save the draft.</p>'+same+
+   '<ol class="bulk-list">'+changes.map(bulkCard).join('')+'</ol>'+
+   (slots?'<label class="check warn"><input id="confirmClears" required type="checkbox">I understand that moving rounds clears the set times shown above.</label>':'')+
+   '<div class="buttons">'+edit+btn('applyBulk','Apply to draft','main')+'</div>');
+ }
+ pop.scrollTop=0;
+ $('#dlgtitle').tabIndex=-1;
+ $('#dlgtitle').focus();
+}
+function applyBulk(){
+ if(!bulkReview?.plan.draft||bulkReview.source!==d)throw Error('Preview the latest draft first.');
+ const confirm=$('#confirmClears');
+ if(confirm&&!confirm.reportValidity())return;
+ const {draft,changes}=bulkReview.plan;
+ d=draft;
+ dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+ bulkReview=null;
+ pop.close();render();
+ $('[data-act=paste]')?.focus({preventScroll:true});
+ notice(changes.length+' artist'+(changes.length===1?'':'s')+' updated in this tab. '+(dirty?'Save draft when ready.':'Matches the saved draft.'));
+}
+let recovery=null;
+const recoveryLabels={...labels,notes:'Internal notes',owner:'Follow-up owner',portrait:'Portrait and credit',
+ nameOK:'Name approval',profileOK:'Profile approval',photoOK:'Image approval',notice:'Announcement',schedule:'Rounds and set times'};
+function recoveryValue(key,value){
+ if(key==='schedule'){
+  const settings=Object.entries(value.settings).map(([k,v])=>knobNames[k]+' '+v+' min').join(' \u00b7 ');
+  const slots=value.slots.map((a,i)=>esc((i+1)+'. '+byId(a.id).name+' \u00b7 '+(roundChoices[a.round||''])+
+   (a.start!=null||a.end!=null?' \u00b7 '+stamp(a.start)+' \u2013 '+stamp(a.end):'')+(a.locked?' \u00b7 Locked':'')));
+  return '<details><summary>View order and timing</summary>'+esc(settings)+'<ol class="schedule-compare">'+slots.map(text=>'<li>'+text+'</li>').join('')+'</ol></details>';
+ }
+ if(key==='portrait')return (value.photo?'<img width="96" alt="Portrait" data-picture="'+esc(value.photo)+'">':'No portrait')+'<p>'+esc(value.credit||'No credit')+'</p>';
+ if(typeof value==='boolean')return value?'Approved':'Needs review';
+ return esc(value||'Blank');
+}
+function recoveryRow(change){
+ const {id,key,index,kind,from,mine,saved}=change;
+ const title=(id?byId(id).name+' \u00b7 ':'')+recoveryLabels[key];
+ const name='resolve-'+index;
+ const option=(side,label)=>'<label class="check"><input required type="radio" name="'+name+'" value="'+side+'">'+label+'</label>';
+ if(kind==='conflict'){
+  const schedule=key==='schedule';
+  return '<fieldset class="tile resolve"><legend>'+esc(title)+'</legend>'+
+   '<div class="muted">Before</div>'+recoveryValue(key,from)+
+   '<div class="compare-grid"><div><b>My version</b><div>'+recoveryValue(key,mine)+'</div>'+
+   (schedule?'':option('mine','Use mine'))+'</div><div><b>Saved version</b><div>'+recoveryValue(key,saved)+'</div>'+
+   (schedule?'':option('saved','Use saved'))+'</div></div>'+
+   (schedule?'<p>Both schedules changed. To protect locks and avoid overlaps, keep the saved schedule and reapply your changes manually. Download a copy first if needed.</p>'+
+    '<label class="check"><input required type="checkbox" name="'+name+'" value="saved">Replace my local schedule with the saved one</label>':'')+'</fieldset>';
+ }
+ const source={mine:'My edit',saved:'Saved edit',both:'Same edit'}[kind];
+ return '<div class="tile"><b>'+esc(title)+'</b><small class="lime"> \u00b7 '+source+'</small><div>'+recoveryValue(key,kind==='saved'?saved:mine)+'</div></div>';
+}
+async function compareDraft(){
+ const base=state;
+ const latest=await api('load');
+ if(!pop.open||base!==state)return;
+ if(latest.actor!==base.actor||!Number.isSafeInteger(latest.version)||latest.version<=base.version)
+  throw Error('Check the signed-in owner and draft version. Your local edits are still here.');
+ const plan=draftPlan(base.draft,d,latest.draft);
+ const conflicts=plan.changes.filter(x=>x.kind==='conflict');
+ const independent=plan.changes.filter(x=>x.kind!=='conflict');
+ const replies=latest.invites.filter(x=>x.suggestion).length;
+ recovery={latest,plan};
+ modal('Review draft changes',
+  '<p>Draft '+base.version+' \u2192 '+latest.version+'. Review the changes below. Combining them only updates this tab. Save draft when ready.</p>'+
+  (replies?'<p class="lime">Artist replies waiting for separate review \u00b7 '+replies+'</p>':'')+
+  (latest.published.revision!==base.published.revision?'<p class="warn">The public release changed. Check the new preview before publishing.</p>':'')+
+  (conflicts.length?'<h3>Choose which edits to keep</h3>':'<p class="lime">No conflicting fields. Your edits can be combined with the saved draft.</p>')+
+  '<form id="resolveDraft" class="stack tight">'+conflicts.map(recoveryRow).join('')+
+  (independent.length?'<details><summary>Other changes \u00b7 '+independent.length+'</summary><div class="stack tight mt">'+independent.map(recoveryRow).join('')+'</div></details>':'')+
+  (plan.resets.length?'<div class="tile warn">Recheck these permissions after combining<ul>'+plan.resets.map(x=>'<li>'+esc(byId(x.id).name+' \u00b7 '+recoveryLabels[x.key])+'</li>').join('')+'</ul></div>':'')+
+  '<div class="buttons">'+btn('combine','Combine in this tab','main')+btn('backup','Download my draft')+btn('close','Keep editing')+'</div></form>');
+ pop.scrollTop=0;
+ $('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+ portraits();
+}
+function combineDraft(){
+ const form=$('#resolveDraft');
+ if(!recovery||!form.reportValidity())return;
+ const {latest,plan}=recovery, choices={};
+ for(const [key,value] of new FormData(form))choices[key.slice('resolve-'.length)]=value;
+ const combined=plan.combine(choices);
+ update(latest);
+ d=combined;
+ dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+ stage=latest.published.stage==='hidden'?'lineup':latest.published.stage;
+ groups=[...(latest.published.releasedRounds||allGroups)];
+ pop.close();render();
+ notice(dirty?'Combined in this tab. Review and save the draft.':'The saved draft already contains your choices.');
+ $('#savebar button')?.focus({preventScroll:true});
+}
+async function action(key,v){
+ switch(key){
+ case 'close':pop.close();return;
+ case 'gate':gate();return;
+ case 'clearPhoto':$('#profile').clearPortrait();return;
+ case 'submitArtist':{
+  if(reading)throw Error('Wait for the image to finish.');
+  const f=$('#profile');f.checkPermissions();if(!f.reportValidity())return;
+  if(!f.elements.approve.checked){f.elements.approve.focus();throw Error('Confirm the current details before sending.')}
+  const data=Object.fromEntries(new FormData(f));
+  await api('artistSubmit',{token:review,profile:profile({...data,photo:photoId}),jpeg:changedImage?picture:undefined,approve:!!data.approve});
+  root.innerHTML='<div class="gate"><div><h2>Details received</h2><p class="mt">Thanks. The organisers will review your card before publication.</p></div></div>';return;
+ }
+ case 'logout':if(dirty&&!confirm('Discard unsaved edits and sign out?'))return;await api('logout');gate();return;
+ case 'go':
+  if(editing){await prepareEditor();applyEditor()}
+  page=v;render();window.scrollTo(0,0);return;
+ case 'discard':if(confirm('Discard your local edits and reload the saved draft?'))await load();return;
+ case 'refresh':await load();return;
+ case 'save':
+  root.inert=true;
+  try{if(editing)await prepareEditor();await save()}finally{root.inert=false}
+  return;
+ case 'compareDraft':await compareDraft();return;
+ case 'combine':combineDraft();return;
+ case 'edit':await edit(v);return;
+ case 'back':
+  if(editing&&!confirm('Discard unsaved changes on this artist card?'))return;
+  editing=false;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);render();return;
+ case 'apply':await prepareEditor();applyEditor();render();notice(dirty?'Working draft updated. Save when ready.':'No changes to save.');return;
+ case 'paste':paste();return;
+ case 'import':reviewBulk();return;
+ case 'editBulk':paste(bulkReview.text);return;
+ case 'fixRow':paste(bulkReview.text,+v);return;
+ case 'applyBulk':applyBulk();return;
+ case 'invite':{
+  cleanOnly();if(inviteFor(byId(current))&&!confirm('Expire the earlier link and create a replacement?'))return;
+  const secret=await write('invite',{artist:current});
+  linkValue=location.origin+'/admin/#review='+secret;
+  await edit(current);
+  modal('Private review link','<p>For '+esc(byId(current).name)+' only. Copy it now. The link is valid for one submission within seven days. Creating another invalidates it.</p><textarea readonly id="privateLink">'+esc(linkValue)+'</textarea>'+btn('copy','Copy link','main'));return;
+ }
+ case 'copy':try{await navigator.clipboard.writeText(linkValue);notice('Copied')}catch{$('#privateLink').select();notice('Select Copy to save this link.')}return;
+ case 'suggestion':{
+  const inv=inviteFor(byId(current)),s=inv?.suggestion;if(!s)return;
+  modal('Artist reply','<p>Compare against the saved card. Applying replaces the profile in the private draft and resets bio and portrait permissions.</p>'+
+   (inv.changed?check('The saved profile has changed. I reviewed the differences and approve replacing those edits.','acceptChanged',false):'')+(s.photo?'<img width="140" data-picture="'+s.photo+'" alt="Proposed portrait">':'')+
+   Object.entries(labels).filter(([k])=>s[k]||byId(current)[k]).map(([k,label])=>'<div class="tile"><b>'+label+'</b><p class="muted">'+esc(byId(current)[k]||'Blank')+'</p><p>'+esc(s[k]||'Remove')+'</p></div>').join('')+btn('accept','Apply privately','main'));portraits();return;
+ }
+ case 'accept':
+ case 'revoke':
+  cleanOnly();if(key==='revoke'&&!confirm('Close this link and discard any pending reply?'))return;
+  await write(key,{artist:current,acceptChanged:!!$('[name=acceptChanged]')?.checked});pop.close();await edit(current);return;
+ case 'place':placement(byId(v));return;
+ case 'pick':{
+  const ids=Object.fromEntries(d.artists.filter(a=>!a.round&&!a.locked).map(a=>[a.id,a.name]));
+  if(!Object.keys(ids).length)throw Error('No unassigned DJs.');
+  modal('Round '+v,'<label>Unassigned artist'+select('pickId',ids,'')+'</label>'+btn('picked','Assign','main',v));return;
+ }
+ case 'picked':placeArtist({kind:'move',id:$('[name=pickId]').value,round:+v});return;
+ case 'move':placeArtist({kind:'move',id:v,round:+$('[name=newRound]').value});return;
+ case 'up':case 'down':placeArtist({kind:key,id:v});return;
+ case 'swap':placeArtist({kind:'swap',id:v,other:$('[name=other]').value});return;
+ case 'confirmSlot':
+  if(!pendingSlot)throw Error('Choose the placement again.');
+  placeArtist(pendingSlot.command,true);return;
+ case 'arrange':reviewFit();return;
+ case 'confirmFit':{
+  if(!pendingFit?.count||pendingFit.source!==d||pendingFit.snapshot!==JSON.stringify(d))
+   throw Error('Draft changed. Close this review and fit the times again.');
+  d.artists=planFit(d).artists;
+  dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+  $('#savebar').innerHTML=saveControls();
+  pop.close();times();return;
+ }
+ case 'sheet':sheet();return;
+ case 'allRounds':groups=groups.length===5?[]:[...allGroups];publish();return;
+ case 'stage':stage=v;publish();return;
+ case 'confirmRelease':{
+  cleanOnly();
+  const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
+  const changes=diff(next,state.published);
+  modal('Check release '+next.revision,'<p>'+(stage==='hidden'?'Withdraw the public lineup and artist cards?':'Release '+stageTitle(next).toLowerCase()+' to the website, supported apps and venue screen?')+
+   ' No messages will be sent.</p>'+reviewLinks(linkReview(state.published,next),true)+
+   '<div class="scroll tile" tabindex="0" role="region" aria-label="All release changes">'+changes.map(esc).join('<br>')+'</div>'+
+   check('I checked the public details and release permissions.','approveRelease',false)+
+   btn('publish',stage==='hidden'?'Confirm withdrawal':'Publish now',stage==='hidden'?'danger':'main'));
+  pop.scrollTop=0;return;
+ }
+ case 'publish':{
+  cleanOnly();
+  const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
+  const links=$('[name=approveLinks]'),permissions=$('[name=approveRelease]');
+  if(linkReview(state.published,next).confirm&&!links?.checked){
+   links?.focus();throw Error('Review the public links first.');
+  }
+  if(!permissions?.checked){permissions?.focus();throw Error('Confirm the public preview first.')}
+  await published();return;
+ }
+ case 'past':{
+  const p=await api('past',{revision:+v});
+  const plan=planRestore(d,p,+v);
+  restoreTarget={past:p,source:d,snapshot:JSON.stringify(d)};
+  modal('Revision '+v,'<p>'+esc(stageTitle(p))+' · '+when(p.publishedAt)+'</p><div class="scroll">'+preview(p)+'</div>'+
+   (plan?dirty?'<p>Save or discard your draft to review a restore.</p>':btn('restore','Review draft changes'):''));
+  portraits();return;
+ }
+ case 'restore':cleanOnly();reviewRestore();return;
+ case 'confirmRestore':cleanOnly();restore();return;
+ case 'backup':{
+  const u=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'})),a=document.createElement('a');
+  a.href=u;a.download='Showdown-private-draft-'+state.version+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);return;
+ }
+ case 'reload':
+  if(dirty&&!confirm('Discard all unsaved edits and load the saved draft?'))return;
+  await load();pop.close();return;
+ }
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-act]');if(!b||busy)return;
+ busy=true;b.disabled=true;
+ try{await action(b.dataset.act,b.dataset.val)}
+ catch(ex){
+  if(ex.status===409&&b.dataset.act==='save'&&dirty){
+   modal('Draft changed','<p>Another change arrived before your save. Your edits are still in this tab. Compare them with the latest saved draft before trying again.</p>'+
+    btn('compareDraft','Review changes','main')+'<p class="muted">A downloaded copy may contain private notes. Keep it secure.</p>'+
+    '<div class="buttons">'+btn('backup','Download my draft')+btn('reload','Discard and reload','danger')+'</div>');
+  }else if(ex.status===409||ex.status===401){
+   modal('Check your session', '<p>'+esc(ex.message)+'</p><p>Your copy can contain private notes. Store it securely.</p>'+btn('backup','Download my draft')+(ex.status===401?'<a class="btn" href="/admin/" target="_blank">Sign in in a new tab <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a>':'')+btn('reload','Reload saved version'));
+  }else err(ex)
+ }finally{busy=false;b.disabled=false}
+});
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;
+  if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
+ if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
+ if(pendingSlot){focusArtist(pendingSlot.command.id);pendingSlot=null}}});
+addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+async function start(){
+ if(review){
+  try{await guestForm()}catch(ex){root.innerHTML='<div class="gate"><div><h2>Artist review</h2><p class="mt">'+esc(ex.message)+'</p></div></div>'}
+  return;
+ }
+ try{await load()}catch(e){gate();if(e.status!==401)notice(e.message,true)}
+}
+start();

@@ -1,0 +1,52 @@
+@font-face{font-family:Anton;src:url("/assets/anton.woff2") format("woff2");font-display:swap}
+*{box-sizing:border-box}
+html{background:#090909;color:#f4f4f1;font-family:Arial,Helvetica,sans-serif;color-scheme:dark}
+body,h1,p{margin:0}
+body{background:radial-gradient(ellipse at 85% -10%,#282828 0%,#090909 66%)}
+main{display:flex;flex-direction:column;padding:4vh 5vw 5vh;min-height:100svh;gap:2vh}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:2vw}
+header p,footer{font-size:clamp(.8rem,1.28vw,2rem);font-weight:bold;text-transform:uppercase;letter-spacing:.09em;overflow-wrap:anywhere}
+header p{color:#ccc}
+h1,.name{font:400 clamp(2rem,min(8vw,10.5vh),15rem)/1.08 Anton,Impact,sans-serif;letter-spacing:-.01em;text-transform:uppercase;overflow-wrap:anywhere}
+h1{margin-top:1vh}
+header img{mix-blend-mode:screen;width:min(23vw,29vh);height:min(13vw,17vh);object-fit:cover}
+#artists{flex:1;display:grid;grid-template-rows:repeat(5,1fr);border-bottom:1px solid #565656}
+.row{position:relative;border-top:1px solid #565656;padding:1vh 0}
+.name{font-size:clamp(1.55rem,min(4.6vw,7.3vh),10rem);min-width:0}
+.desc{font-size:clamp(1rem,min(2.6vw,4.2vh),5rem);font-weight:bold;text-align:right;line-height:1.15;min-width:32%;max-width:52%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.desc small{display:block;color:#c7c7c7;font-size:.62em;margin-bottom:.18em}
+.row.medium .name{font-size:clamp(1.2rem,min(3.2vw,5.5vh),7rem)}
+.row.long .name{font-size:clamp(1rem,min(2.3vw,4.5vh),6rem)}
+#notice{background:#f4f4f1;color:#090909;padding:1.3vh 1.6vw;font-size:clamp(1rem,min(1.72vw,3vh),3.2rem);font-weight:bold;line-height:1.35;overflow-wrap:anywhere}
+#message{margin:auto 0;color:#ccc;max-width:42ch;font-size:clamp(1.25rem,2.6vw,4.6rem)}
+footer{font-size:clamp(.72rem,1.08vw,1.8rem);line-height:1.4}
+footer a{color:inherit;text-decoration:none}
+#updated{color:#b8b8b8;text-align:right}
+nav{position:fixed;bottom:3vh;left:50%;transform:translateX(-50%);transition:opacity .24s;background:#101010f2;border:1px solid #666;border-radius:10px;padding:8px;gap:6px;width:max-content;max-width:95%;flex-wrap:wrap;justify-content:center}
+nav:focus-within,nav:hover{opacity:1}
+body.idle{cursor:none}
+body.idle nav:not(:focus-within){opacity:0;pointer-events:none}
+button{padding:0 14px;min-height:44px;border-radius:6px;border:1px solid #777;font:700 .9rem Arial,sans-serif;color:white;background:#222;cursor:pointer}
+button:hover{background:#eee;color:#0a0a0a}
+button:disabled{color:#999;background:#181818;cursor:default}
+:focus-visible{outline:2px solid white;outline-offset:3px}
+/* Keep the whole announcement and release stamp in frame on venue displays. */
+@media(min-width:741px) and (orientation:landscape){
+ main:has(#notice:not([hidden])){gap:1.2vh;padding-block:3vh 4vh}
+ main:has(#notice:not([hidden])) .row{padding-block:.6vh}
+}
+@media(max-width:740px){
+ main{padding:4vh 5vw;gap:2vh}
+ nav{bottom:1.5vh;position:sticky;transform:none;margin:0 auto}
+ body.idle nav:not(:focus-within){opacity:1;pointer-events:auto}
+ body.idle{cursor:auto}
+ button{font-size:.8rem;padding-inline:10px}
+ .row{flex-wrap:wrap;align-content:center;gap:.5vh}
+ .name{font-size:clamp(1.55rem,7.7vw,3.2rem);flex-basis:100%}
+ .desc{max-width:none;text-align:left}
+ .desc small{display:inline;font-size:.83em;margin-right:8px}
+ footer{display:grid;gap:8px}
+ #updated{text-align:left}
+}
+@media(prefers-reduced-motion:reduce){nav{transition:none}}
+[hidden]{display:none!important}

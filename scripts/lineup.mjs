@@ -1,3 +1,4 @@
+import {approvedArtistLink} from '../public/admin/model.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function exactKeys(value, keys) {
   return !!value && typeof value === 'object' && !Array.isArray(value) &&
@@ -6,13 +7,7 @@ function exactKeys(value, keys) {
 
 // Accept only canonical public artist profiles. Short links, tracks, query
 // strings, credentials and alternate hosts have no place in the published feed.
-const profiles = {
-  instagram_url: /^https:\/\/www\.instagram\.com\/(?!.*\.\.)([a-z0-9_](?:[a-z0-9_.]{0,28}[a-z0-9_])?)\/$/,
-  soundcloud_url: /^https:\/\/soundcloud\.com\/([a-z0-9_-]{1,50})$/
-};
-const reserved = new Set(['accounts','direct','explore','p','reel','reels','stories','tv',
-  'discover','search','stream','you','upload','settings','charts','messages','pages']);
-
+const profiles = ['instagram_url','soundcloud_url'];
 export function validateLineup(raw, event) {
   if (!exactKeys(raw,['schema_version','slug','published','revision','artists']) ||
       raw.schema_version !== 1 || raw.published !== true || event?.published !== true ||
@@ -22,7 +17,7 @@ export function validateLineup(raw, event) {
   }
   const ids=new Set(), names=new Set(), destinations=new Set();
   const artists=raw.artists.map((artist,index)=>{
-    const optional=Object.keys(profiles).filter(field=>artist && Object.hasOwn(artist,field));
+    const optional=profiles.filter(field=>artist && Object.hasOwn(artist,field));
     if (!exactKeys(artist,['id','display_name',...optional]) || typeof artist.id!=='string' ||
         !uuid.test(artist.id) || ids.has(artist.id)) {
       throw new Error('Invalid lineup record or duplicate artist ID at row '+(index+1));
@@ -39,8 +34,7 @@ export function validateLineup(raw, event) {
     const record={id:artist.id,display_name:name};
     for (const field of optional) {
       const url=artist[field];
-      const match=typeof url==='string' && profiles[field].exec(url);
-      if (!match || reserved.has(match[1]) || destinations.has(url)) {
+      if (!approvedArtistLink(field,url) || destinations.has(url)) {
         throw new Error('Invalid or duplicate '+field+' at row '+(index+1));
       }
       destinations.add(url);

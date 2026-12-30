@@ -1,15 +1,63 @@
+import {venueLinks} from './venue.mjs';
+import {escapeHTML} from './homepage.mjs';
 import {strict as assert} from 'node:assert';
-import {resolveNs} from 'node:dns/promises';
+import {delegation,checkLaunchFeeds,verifyLaunchFiles} from './deployment.mjs';
 import {readFile} from 'node:fs/promises';
 import {calendar,melbourne,validate} from './event.mjs';
 import {validateLineup} from './lineup.mjs';
+import {decodeLineup} from '../public/lineup/release.js';
 const origin='https://showdownaus.com';
 const hosts=[origin,'https://showdownaus.pages.dev'];
-const check=async(path,host=origin,status=200)=>{
- const res=await fetch(host+path,{signal:AbortSignal.timeout(12000),redirect:'manual'});
+const launch=process.argv.includes('--launch');
+if(launch&&process.argv.includes('--expect-unavailable'))throw Error('Choose launch or withdrawal verification.');
+const checkMethod=async(path,method='GET',host=origin,status=200)=>{
+ const res=await fetch(host+path,{method,signal:AbortSignal.timeout(12000),redirect:'manual'});
  assert.equal(res.status,status,'Unexpected status on '+host+path);
  return res;
 };
+const check=(path,host=origin,status=200)=>checkMethod(path,'GET',host,status);
+function verifyRuntime(response,calendarFile=false) {
+ const type=calendarFile?'text/calendar':'application/json';
+ assert.equal(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase(),type);
+ assert.equal(response.headers.get('cache-control'),'no-store','Expected uncached '+type+' from Pages');
+ assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+ if(calendarFile)assert.equal(response.headers.get('content-disposition'),'attachment; filename="SHOWDOWN-Melbourne.ics"');
+}
+async function checkTicketRoute(host,withdrawn=false){
+ for(const method of ['GET','HEAD']){
+   // Check only the first response. Never visit checkout from a release probe.
+   const r=await checkMethod('/tickets',method,host,withdrawn?404:302);
+   assert.equal(r.headers.get('cache-control'),'no-store');
+   assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+   assert.equal(r.headers.get('location'),withdrawn?null:melbourne.ticket_url);
+   const body=await r.text();
+   if(method==='HEAD'||!withdrawn)assert.equal(body,'');
+   else {
+     assert.match(body,/Listing unavailable/);
+     assert.doesNotMatch(body,/ra[.]co|href="\/tickets"/);
+   }
+ }
+}
+async function checkDirections(host,event){
+ for(const method of ['GET','HEAD']){
+   const r=await checkMethod('/directions',method,host,event?200:404);
+   assert.equal(r.headers.get('cache-control'),'no-store');
+   assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+   assert.match(r.headers.get('content-type')||'',/^text\/html/);
+   const html=await r.text();
+   if(method==='HEAD')assert.equal(html,'');
+   else if(event){
+     assert(html.includes('<h1>'+escapeHTML(event.venue)+'</h1>'));
+     assert(html.includes('<p>'+escapeHTML(event.address)+'</p>'));
+     const links=venueLinks(event);
+     assert.deepEqual([...html.matchAll(/href="(https:[^"]+)"/g)].map(m=>m[1]),
+       [links.apple,links.google,links.uber,links.didi].map(escapeHTML));
+   }else{
+     assert.match(html,/Listing unavailable/);
+     assert.doesNotMatch(html,/href="https:|href="\/directions"/);
+   }
+ }
+}
 function htmlAsset(page,name) {
   const asset=page.split('"').find(value=>value.startsWith(name+'?v='));
   assert(asset && /^[a-f0-9]{16}$/.test(asset.split('?v=')[1]),'Missing asset version for '+name);
@@ -18,17 +66,27 @@ function htmlAsset(page,name) {
 const checks=process.argv.includes('--expect-unavailable') ? hosts.map(host=>['Unavailable listing on '+host,async()=>{
   const [page,event,lineup]=await Promise.all([
     check('/',host).then(r=>r.text()),check('/event.json',host).then(r=>r.json()),
-    check('/lineup.json',host).then(r=>r.json()),check('/showdown.ics',host,404)
+    check('/lineup.json',host).then(r=>{
+      assert.equal(r.headers.get('x-showdown-event-withdrawn'),'true');
+      return r.json();
+    }),check('/showdown.ics',host,404),checkMethod('/showdown.ics','HEAD',host,404)
   ]);
+  await checkTicketRoute(host,true);
+  await checkDirections(host,null);
   assert.deepEqual(event,{slug:melbourne.slug,published:false});
-  assert.deepEqual(lineup,{...event,schema_version:1,artists:[]});
+  assert(Number.isSafeInteger(lineup.revision) && lineup.revision>=0);
+  assert.deepEqual(lineup,{...event,schema_version:1,revision:lineup.revision,artists:[]});
+  const release=await (await check('/api/lineup',host)).json();
+  assert.equal(release.eventWithdrawn,true);
+  assert.equal(release.revision,lineup.revision);
+  assert.deepEqual(release.artists,[]);
   assert(page.includes('Listing unavailable') && page.includes('id="interest-form"'));
   assert.doesNotMatch(page,/ra[.]co|showdown[.]ics|MusicEvent|instagram[.]com|soundcloud[.]com/);
 }]):[
  ['Cloudflare nameservers',async()=>{
-  const servers=await resolveNs('showdownaus.com');
-  assert(servers.length>=2 && servers.every(ns=>ns.endsWith('.ns.cloudflare.com')),'Cloudflare delegation pending');
+   console.log('Delegation confirmed via '+await delegation());
  }],
+ ...(launch?hosts.map(host=>['Backstage access and release files on '+host,()=>verifyLaunchFiles(check,host)]):[]),
  ['Event homepage',async()=>{
   const html=await (await check('/')).text();
   assert(html.includes('SHOWDOWN Championship')&&html.includes('https://ra.co/events/2581346')&&html.includes('assets/championship.png'),'Unexpected homepage');
@@ -46,52 +104,110 @@ const checks=process.argv.includes('--expect-unavailable') ? hosts.map(host=>['U
    assert.deepEqual(await response.json(),{ok:false});
  }],
  ['Matching event snapshots',async()=>{
-   const [primary,fallback]=await Promise.all(hosts.map(host=>check('/event.json',host).then(r=>r.json())));
+   const [primary,fallback]=await Promise.all(hosts.map(async host=>{
+     const response=await check('/event.json',host);
+     if(launch){
+       verifyRuntime(response);
+       const head=await checkMethod('/event.json','HEAD',host);
+       verifyRuntime(head);
+       assert.equal(await head.text(),'');
+     }
+     return response.json();
+   }));
    assert.deepEqual(primary,validate(primary));
    assert.deepEqual(fallback,primary);
  }],
  ...hosts.map(host=>['Melbourne tickets, calendar and lineup on '+host,async()=>{
-   const [page,event,feed,source,ics]=await Promise.all([
+   const [page,event,feed,source,profiles,guest,admin,screen,ics,icsHead]=await Promise.all([
      check('/',host).then(r=>r.text()),
      check('/event.json',host).then(r=>r.json()).then(validate),
      check('/lineup.json',host).then(r=>{
+       assert.equal(r.headers.get('x-showdown-event-withdrawn'),null,'Event snapshot and poster disagree');
        assert(r.headers.get('content-type')?.includes('application/json'));
        return r.json();
      }),
      readFile(new URL('../data/melbourne-2027.json',import.meta.url),'utf8').then(JSON.parse),
-     check('/showdown.ics',host).then(r=>r.text())
+     check('/api/lineup',host).then(r=>{
+       assert(r.headers.get('content-type')?.includes('application/json'),'/api/lineup did not serve JSON');
+       return r.json();
+     }),
+     check('/lineup/',host).then(r=>r.text()),
+     check('/admin/',host).then(r=>r.text()),
+     check('/screen/',host).then(r=>r.text()),
+     check('/showdown.ics',host).then(async r=>{
+       if(launch)verifyRuntime(r,true);
+       return r.text();
+     }),
+     checkMethod('/showdown.ics','HEAD',host)
    ]);
-   const tickets=[...page.matchAll(/href="(https:\/\/ra\.co\/[^"]+)"/g)].map(m=>m[1]);
+   if(launch)checkLaunchFeeds(feed,profiles,source);
+   const dataTickets=[...page.matchAll(/data-ticket-url="(https:\/\/ra\.co\/[^"]+)"/g)].map(m=>m[1]);
+   const hrefTickets=[...page.matchAll(/href="(https:\/\/ra\.co\/[^"]+)"/g)].map(m=>m[1]);
+   const tickets=dataTickets.length?dataTickets:hrefTickets;
+   if(launch || dataTickets.length){
+     assert.equal(hrefTickets.length,0,'Static HTML must not expose an unverified ticket link');
+     const guarded=[...page.matchAll(/<a\b[^>]*\bdata-ticket-url="[^"]+"[^>]*>/g)];
+     assert.equal(guarded.length,4);
+     assert(guarded.every(([tag])=>tag.includes(' href="/tickets"') && tag.includes(' rel="noopener noreferrer"') &&
+       !tag.includes('aria-disabled')),
+       'Missing verified ticket route');
+     await checkTicketRoute(host);
+   }
    assert.deepEqual(tickets,Array(4).fill(event.ticket_url));
    const stable=body=>body.replace(/^DTSTAMP:\d{8}T\d{6}Z/m,'DTSTAMP');
    assert.equal(stable(ics),stable(calendar(event)));
+   if(launch){
+     verifyRuntime(icsHead,true);
+     assert.equal(await icsHead.text(),'');
+     assert.equal(Number(icsHead.headers.get('content-length')),Buffer.byteLength(ics));
+   }
    assert(page.includes('id="listing-notice"') && page.includes('class="profile-key"'));
-   assert.deepEqual(validateLineup(feed,event),source);
-   assert(page.includes('id="venue"') && page.includes('id="venue-address">'+event.address+'</p>'));
+   assert(admin.includes('src="/admin/app.js"') && screen.includes('src="/screen/screen.js"'));
+   assert.notEqual(profiles.eventWithdrawn,true,'Event snapshot and guest feed disagree');
+   const release=decodeLineup(profiles,event);
+   assert.equal(feed.revision,release.revision,'Poster and showcase revision differ');
+   if (release.stage==='hidden') {
+     assert.deepEqual(feed,{schema_version:1,slug:event.slug,revision:release.revision,published:false,artists:[]});
+   } else {
+     const poster=validateLineup(feed,event);
+     if (poster.revision===source.revision) assert.deepEqual(poster,source);
+     const details=new Map(release.artists.map(a=>[a.id,a]));
+     for(const artist of poster.artists){
+       const card=details.get(artist.id);
+       assert.equal(card.name,artist.display_name);
+       assert.equal(card.instagram,artist.instagram_url || '');
+       assert.equal(card.soundcloud,artist.soundcloud_url || '');
+     }
+   }
+   assert(page.includes('href="#lineup"') && page.includes('id="lineup"') && page.includes('id="guest-lineup"'));
+   assert(!page.includes('<li id="dj-'),'Artist rows must be withdrawn dynamically');
+   assert(guest.includes('id="artists"') && guest.includes('/lineup/lineup.js'));
+   assert(page.includes('id="venue"') && page.includes('id="venue-address">'+escapeHTML(event.address)+'</p>') &&
+     page.includes('class="venue-jump">'+escapeHTML(event.venue)+'</a>'),'Built venue differs from current event');
+   // Clients without JavaScript and search crawlers still see the built listing.
+   const metadata=JSON.parse(page.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)?.[1] || 'null');
+   const times=page.match(/data-start="([^"]+)" data-end="([^"]+)"/);
+   assert(metadata?.url===event.ticket_url && metadata.location?.name===event.venue &&
+     metadata.location.address===event.address+', Australia' &&
+     [times?.[1],metadata.startDate].every(t=>Date.parse(t)===Date.parse(event.starts_at)) &&
+     [times?.[2],metadata.endDate].every(t=>Date.parse(t)===Date.parse(event.ends_at)),
+     'Built listing differs from current event. Rebuild before promotion.');
+   const inertVenue=page.includes('data-venue-url="');
+   if(launch || page.includes('id="check-directions"')){
+     assert(page.includes('id="check-directions" class="venue-btn primary" href="/directions" rel="noreferrer"'),'Missing directions fallback');
+     await checkDirections(host,event);
+   }
+   if(launch) assert(inertVenue,'Static HTML must gate venue links until event verification');
    for(const [id,host] of [['apple-maps','maps.apple.com'],['google-maps','www.google.com'],
       ['venue-uber','m.uber.com'],['venue-didi','global-rides-passenger.onelink.me']]) {
-     assert(page.includes('id="'+id+'" href="https://'+host+'/'),'Missing venue link '+id);
+     const marker=inertVenue?'id="'+id+'" data-venue-url="https://'+host+'/':'id="'+id+'" href="https://'+host+'/';
+     assert(page.includes(marker),'Missing venue link '+id);
+     if(inertVenue) assert(!page.includes('id="'+id+'" href="'),'Static venue link must not bypass verification');
    }
    if (event.venue==='QQQ ST. Park' && event.address==='2 Peel St, Collingwood VIC 3066') {
      assert(page.includes('class="venue-preview"') && page.includes('data:image/svg+xml;base64,'));
      assert(page.includes('https://www.openstreetmap.org/copyright'));
    }
-   assert(page.includes('href="#lineup"') && page.includes('id="lineup"'));
-   const rows=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>\s*<span class="dj-name">([^<]+)<\/span>/g)];
-   const escapeName=name=>name.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
-   assert.deepEqual(rows.map(([,id,name])=>[id,name]),source.artists.map(a=>[a.id,escapeName(a.display_name)]));
-   const cards=[...page.matchAll(/<li id="dj-([^"]+)" class="dj"[^>]*>([\s\S]*?)<\/li>/g)];
-   assert.equal(cards.length,source.artists.length);
-   cards.forEach(([,id,content],i)=>{
-     const artist=source.artists[i];
-     assert.equal(id,artist.id);
-     const links=[...content.matchAll(/<a\b[^>]*>/g)].map(([a])=>{
-       assert(a.includes('target="_blank" rel="noopener noreferrer"'));
-       return [a.match(/class="dj-profile (\w+)"/)?.[1],a.match(/href="([^"]+)"/)?.[1]];
-     });
-     const expected=[['instagram',artist.instagram_url],['soundcloud',artist.soundcloud_url]];
-     assert.deepEqual(links,expected.filter(([,url])=>url),artist.display_name+' artist profiles');
-   });
  }]),
  ['Photography',async()=>{
   for(const asset of ['yvette-de-wit.jpg','championship.png','showdown-crest.png'])assert((await check('/assets/'+asset)).headers.get('content-type')?.startsWith('image/'));

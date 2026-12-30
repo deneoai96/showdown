@@ -1,11 +1,10 @@
-// Pinned for this address only. Never reuse this location after a venue change.
-const qqq = Object.freeze({
-  name:'QQQ ST. Park', address:'2 Peel St, Collingwood VIC 3066',
-  latitude:-37.804854, longitude:144.983709, place:'ChIJ0QYtt9xD1moRxYspVJFm9GY'
-});
-const url=(base,fields)=>base+'?'+new URLSearchParams(fields);
-
 export function venueLinks({venue,address}) {
+  // Pinned for this address only. Never reuse this location after a venue change.
+  const qqq = Object.freeze({
+    name:'QQQ ST. Park', address:'2 Peel St, Collingwood VIC 3066',
+    latitude:-37.804854, longitude:144.983709, place:'ChIJ0QYtt9xD1moRxYspVJFm9GY'
+  });
+  const url=(base,fields)=>base+'?'+new URLSearchParams(fields);
   const pinned=venue===qqq.name && address===qqq.address;
   const destination=address+', Australia';
   const google={api:'1',destination,travelmode:'transit'};

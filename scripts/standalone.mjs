@@ -6,6 +6,8 @@ let html=(await read('index.html'))
  .replace(/<link rel="stylesheet" href="site\.css(?:\?v=[a-f0-9]+)?">/,()=>'<style>'+css+'</style>')
  .replace(/<script src="site\.js(?:\?v=[a-f0-9]+)?" defer><\/script>/,'')
  .replace(/<link rel="(manifest|preload|apple-touch-icon)"[^>]*>/g,'')
+ .replace('href="/directions"','hidden')
+ .replaceAll('href="/tickets"','aria-disabled="true"')
  .replace('</body>',()=>'<script>'+script+'</script></body>');
 for(const [name,mime] of Object.entries({
   'assets/yvette-de-wit.jpg':'image/jpeg',

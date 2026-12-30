@@ -33,7 +33,7 @@
   <a href="#event">Event</a><a href="#championship">Championship</a><a href="#lineup">Lineup</a><a href="#interest">DJ interest</a><a href="#faq">FAQ</a>
  </nav>
  <div class="actions">
-  <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
+  <a class="tickets btn" data-ticket-url="{{ticket_url}}" href="/tickets" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
   <button id="menu" aria-label="Open menu" aria-expanded="false" aria-controls="nav"><i></i><i></i></button>
  </div>
 </header>
@@ -66,15 +66,17 @@
   <p class="kicker">The event</p>
   <h2>SHOWDOWN<br>{{city}}</h2>
   <p class="plain">Beatdown brings {{contestant_count}} emerging DJs to <a href="#venue" class="venue-jump">{{venue}}</a> for the first SHOWDOWN. Expect drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap.</p>
+  <p id="event-update" class="plain" role="status"></p>
   <div class="logistics">
    <dl>
-    <div><dt>When</dt><dd>{{date}}<small>{{time}} · Melbourne time</small></dd></div>
+    <div><dt>When</dt><dd id="event-when">{{date}}<small>{{time}} · Melbourne time</small></dd></div>
     <div><dt>Entry</dt><dd>18+ <small>Tickets via Resident Advisor</small></dd></div>
    </dl>
    <div class="tools">
-    <a class="tickets btn" href="{{ticket_url}}" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
-    <a class="calendar" href="showdown.ics" download="SHOWDOWN-Melbourne.ics"><span aria-hidden="true">＋</span> Add to calendar</a>
+    <a class="tickets btn" data-ticket-url="{{ticket_url}}" href="/tickets" target="_blank" rel="noopener noreferrer"><span>Get tickets</span>{{ticket}}</a>
+    <a class="calendar" aria-describedby="calendar-status" href="showdown.ics" download="SHOWDOWN-Melbourne.ics"><span aria-hidden="true">＋</span> Add to calendar</a>
    </div>
+   <div id="calendar-status" class="plain" role="status"></div>
   </div>
  </div>
  <section id="venue" aria-labelledby="venue-label">
@@ -87,9 +89,10 @@
      <div>
       <strong>{{venue}}</strong>
       <p id="venue-address">{{address}}</p>
-      <p class="venue-hint">Get directions or open a ride app.</p>
+      <p class="venue-hint" id="venue-status" role="status">Saved address. Check the venue before travelling.</p>
      </div>
     </div>
+    <a id="check-directions" class="venue-btn primary" href="/directions" rel="noreferrer">Check venue and directions</a>
     <fieldset id="travel" hidden>
      <legend>Travel by</legend>
      <div class="travel-options">
@@ -98,18 +101,18 @@
       <label><input type="radio" name="travel" value="walking" data-flag="w"><span>{{walkIcon}}Walk</span></label>
      </div>
     </fieldset>
-    <a class="venue-btn primary" id="apple-maps" href="{{apple}}" target="_blank" rel="noopener noreferrer">{{pinIcon}}Open Apple Maps</a>
+    <a class="venue-btn primary" id="apple-maps" data-venue-url="{{apple}}" aria-disabled="true" target="_blank" rel="noopener noreferrer">{{pinIcon}}Open Apple Maps</a>
     <div class="venue-pair">
-     <a class="venue-btn" id="google-maps" href="{{google}}" target="_blank" rel="noopener noreferrer">{{mapIcon}}Google Maps</a>
+     <a class="venue-btn" id="google-maps" data-venue-url="{{google}}" aria-disabled="true" target="_blank" rel="noopener noreferrer">{{mapIcon}}Google Maps</a>
      <button class="venue-btn" id="copy-address" type="button" hidden>{{copyIcon}}<span>Copy address</span></button>
     </div>
-    <p class="ride-label">Rideshare</p>
+    <p class="ride-label" hidden>Rideshare</p>
     <div class="venue-pair">
-     <a class="venue-btn" id="venue-uber" href="{{uber}}" target="_blank" rel="noopener noreferrer"{{uberCopy}}>{{carIcon}}Uber</a>
-     <a class="venue-btn" id="venue-didi" href="{{didi}}" rel="noopener noreferrer" data-copy-first>{{carIcon}}DiDi</a>
+     <a class="venue-btn" id="venue-uber" data-venue-url="{{uber}}" aria-disabled="true" target="_blank" rel="noopener noreferrer"{{uberCopy}}>{{carIcon}}Uber</a>
+     <a class="venue-btn" id="venue-didi" data-venue-url="{{didi}}" aria-disabled="true" rel="noopener noreferrer" data-copy-first>{{carIcon}}DiDi</a>
     </div>
     <p class="venue-hint" id="ride-hint" hidden>{{rideHint}}</p>
-    <noscript><p class="venue-hint">Copy the venue address above before opening a ride app.</p></noscript>
+    <button type="button" class="venue-btn" id="cancel-ride" hidden>Cancel opening app</button>
     <p class="sr" id="address-status" role="status"></p>
     <div id="manual-address" hidden>
      <label for="address-value">Select and copy the address manually.</label>
@@ -136,20 +139,29 @@
   <div>
    <p class="kicker">{{city}} <span aria-hidden="true">/</span> {{contestant_count}} DJs</p>
    <h2 id="lineup-title">The lineup</h2>
-   <p class="lineup-note">Listed in poster order. Set times to come.</p>
-   <p class="profile-key">{{profileKey}}</p>
+   <p class="lineup-note" id="lineup-status" role="status">See the latest lineup online.</p>
+   <a id="guest-lineup" href="/lineup/" hidden>Explore the artists</a>
+   <button type="button" id="retry-lineup" class="underline" hidden>Check again</button>
+   <p class="profile-key" hidden>{{profileKey}}</p>
   </div>
   <div class="lineup-tools" hidden>
    <label class="dj-search">
     <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 6 6"/></svg>
     <input type="search" id="dj-search" placeholder="DJ or @handle" aria-label="Find a DJ or Instagram handle" aria-controls="dj-list" maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false">
    </label>
-   <button id="saved-only" type="button" aria-controls="dj-list" aria-pressed="false">Saved <span>0</span></button>
+   <button id="saved-only" type="button" aria-controls="dj-list" aria-pressed="false">My night <span>0</span></button>
   </div>
  </div>
- <ul id="dj-list" role="list">
-{{lineup}}
- </ul>
+ <ul id="dj-list" role="list"></ul>
+ <template id="dj-template">
+  <li class="dj" tabindex="-1">
+   <a class="dj-name"></a>
+   <a class="dj-profile instagram" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.8" y="2.8" width="18.4" height="18.4" rx="5.4"/><circle cx="12" cy="12" r="4.45"/><circle cx="17.65" cy="6.4" r="1.2" fill="currentColor" stroke="none"/></svg></a>
+   <a class="dj-profile soundcloud" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" viewBox="0 0 36 20"><path d="M1 12v3m2.6-5v7m2.6-8.5V18m2.6-13v13m2.6-14v14m2.6-11v11"/><path fill="currentColor" stroke="none" d="M16 3.2A9.1 9.1 0 0 1 30 9a5.1 5.1 0 1 1 .8 10.1H17.4c-.8 0-1.4-.5-1.4-1.3Z"/></svg></a>
+   <button class="share-dj" type="button" title="Share DJ"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 10 16 5.5M8 14l8 4.5"/><circle cx="5" cy="12" r="3"/><circle cx="18.5" cy="4.5" r="3"/><circle cx="18.5" cy="19.5" r="3"/></svg></button>
+   <button class="save-dj" type="button" aria-pressed="false" title="Save DJ"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-4.8L5 21Z"/></svg></button>
+  </li>
+ </template>
  <div id="dj-empty" hidden>
   <p></p><button type="button" class="underline">Show all DJs</button>
  </div>
@@ -208,13 +220,13 @@
  <div class="questions reveal">
   <details><summary>What kind of music will I hear?</summary><p>Drum &amp; bass, jungle, dubstep, 140, riddim, UK garage and trap. Each DJ brings their own selection.</p></details>
   <details><summary>How does voting work?</summary><p>A panel judges the live sets and the audience gets a vote. Check with the host on the night for instructions on casting your vote.</p></details>
-  <details><summary>Can I enter as a DJ?</summary><p><a href="#interest">Register your interest</a> to hear about entries for the next SHOWDOWN. For details about {{city}}, see <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Beatdown’s event listing</a>.</p></details>
-  <details><summary>Where can I buy tickets?</summary><p>Visit <a href="{{ticket_url}}" target="_blank" rel="noopener noreferrer">Resident Advisor</a> for current ticket availability, prices and entry conditions. The event is for ages 18 and over.</p></details>
-  <details><summary>When does the night finish?</summary><p>Doors open at {{starttime}} on {{date}}. The event is scheduled to finish at {{endtime}} on {{enddate}}, Melbourne time.</p></details>
+  <details><summary>Can I enter as a DJ?</summary><p><a href="#interest">Register your interest</a> to hear about entries for the next SHOWDOWN. For details about {{city}}, see <a data-ticket-url="{{ticket_url}}" href="/tickets" target="_blank" rel="noopener noreferrer">Beatdown’s event listing</a>.</p></details>
+  <details><summary>Where can I buy tickets?</summary><p>Visit <a data-ticket-url="{{ticket_url}}" href="/tickets" target="_blank" rel="noopener noreferrer">Resident Advisor</a> for current ticket availability, prices and entry conditions. The event is for ages 18 and over.</p></details>
+  <details><summary>When does the night finish?</summary><p id="event-finish">Doors open at {{starttime}} on {{date}}. The event is scheduled to finish at {{endtime}} on {{enddate}}, Melbourne time.</p></details>
  </div>
 </section>
 </main>
-<footer><div class="footer-top"><span>Presented by Beatdown</span><a href="#home">Back to top</a></div>
+<footer><div class="footer-top"><span>Presented by Beatdown</span><a href="/admin/" class="underline">Backstage</a><a href="#home">Back to top</a></div>
 <a class="giant" href="#home" aria-label="SHOWDOWN home">SHOWDOWN</a>
 <div class="footer-bottom"><span>© {{year}} SHOWDOWN Australia</span><a href="https://unsplash.com/photos/stage-light-front-of-audience-NYrVisodQ2M" target="_blank" rel="noopener noreferrer">Crowd photo by Yvette de Wit</a></div></footer>
 </body>

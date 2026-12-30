@@ -19,15 +19,14 @@ function isTimestamp(value) {
 export function validate(row) {
   const keys = Object.keys(melbourne);
   if(!row || row.slug !== melbourne.slug || row.published !== true ||
-    !['venue','address','city'].every(k=> typeof row[k]==='string' && row[k].trim() && row[k].length<180 && !/[\u0000-\u001f\u2014]/.test(row[k])) ||
+    row.city!==melbourne.city || row.contestant_count!==melbourne.contestant_count || row.round_count!==melbourne.round_count ||
+    !['venue','address'].every(k=> typeof row[k]==='string' && row[k].trim() && row[k].length<180 && !/[\u0000-\u001f\u007f-\u009f\ud800-\udfff\u2014\u2028-\u202e\u2066-\u2069]/u.test(row[k])) ||
     !['starts_at','ends_at'].every(k=>isTimestamp(row[k])) ||
     !(Date.parse(row.ends_at) > Date.parse(row.starts_at)) ||
-    row.ticket_url !== melbourne.ticket_url ||
-    !['contestant_count','round_count'].every(k=>Number.isInteger(row[k]) && row[k]>0 && row[k]<1000) ||
-    row.contestant_count % row.round_count !== 0) throw new Error('Invalid or unpublished event. Check SHOWDOWN event data.');
+    row.ticket_url !== melbourne.ticket_url) throw new Error('Invalid or unpublished event. Check SHOWDOWN event data.');
   return Object.fromEntries(keys.map(k=>[k,row[k]]));
 }
-export async function getEvent(env=process.env,request=fetch) {
+export async function getEvent(env=process.env,request=fetch,timeoutMs=9000) {
   const url=env.SUPABASE_URL, key=env.SUPABASE_PUBLISHABLE_KEY;
   if(!url && !key) {
     if(env.CF_PAGES==='1' && env.CF_PAGES_BRANCH==='main') throw new Error('Production requires a configured SHOWDOWN event source');
@@ -38,8 +37,9 @@ export async function getEvent(env=process.env,request=fetch) {
   endpoint.searchParams.set('select',Object.keys(melbourne).join(','));
   endpoint.searchParams.set('slug','eq.'+melbourne.slug);
   endpoint.searchParams.set('published','eq.true');
-  const response=await request(endpoint,{headers:{apikey:key},signal:AbortSignal.timeout(9000)});
-  if(response.status!==200) throw new Error('Event query failed, HTTP '+response.status);
+  const response=await request(endpoint,{headers:{apikey:key,'Cache-Control':'no-cache, no-store'},redirect:'manual',signal:AbortSignal.timeout(timeoutMs)});
+  if(response.status!==200 || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
+    throw new Error('Event query failed, HTTP '+response.status);
   const rows=await response.json();
   // The reader can only see published rows. Do not infer a cancellation.
   if(Array.isArray(rows) && rows.length===0) return {event:null,source:'No public Melbourne listing'};
@@ -49,8 +49,24 @@ export async function getEvent(env=process.env,request=fetch) {
 export function calendar(event) {
   const utc = t => new Date(t).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/, 'Z');
   const safe = s => s.replace(/[\\,;]/g, v=>'\\'+v);
+  // Continuation whitespace counts towards the 75 octet limit. Keep
+  // complete Unicode code points together, including non-BMP characters.
+  const encoder=new TextEncoder();
+  function fold(line) {
+    let out='', bytes=0;
+    for (const char of line) {
+      const size=encoder.encode(char).length;
+      if (bytes+size>75) {
+        out+='\r\n ';
+        bytes=1;
+      }
+      out+=char;
+      bytes+=size;
+    }
+    return out;
+  }
   return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SHOWDOWN Australia//Championship//EN','BEGIN:VEVENT',
     'UID:'+event.slug+'@showdownaus.com','DTSTAMP:'+utc(Date.now()),'DTSTART:'+utc(event.starts_at),'DTEND:'+utc(event.ends_at),
     'SUMMARY:SHOWDOWN Championship '+safe(event.city), 'LOCATION:'+safe(event.venue+', '+event.address),
-    'URL:'+event.ticket_url,'END:VEVENT','END:VCALENDAR',''].join('\r\n');
+    'URL:'+event.ticket_url,'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
 }

@@ -1,0 +1,49 @@
+import {decodeLineup} from '../lineup/release.js';
+import {fields,iso,sanitise} from './model.js';
+
+const venue={starts_at:iso(0),ends_at:iso(540)};
+const minute=t=>(Date.parse(t)-Date.parse(venue.starts_at))/60000;
+const approvals=['nameOK','profileOK','photoOK'];
+const profileFields=[...Object.keys(fields),'photo'];
+
+// A published release contains no notes, owner assignments, locks or approvals.
+// Only a timed release knows the running order. Other releases are alphabetical.
+export function planRestore(draft,raw,revision){
+ const past=decodeLineup(raw,venue);
+ if(past.revision!==revision)throw Error('The requested revision did not match. Reopen Activity.');
+ if(past.stage==='hidden')return null;
+ const saved=new Map(draft.artists.map(a=>[a.id,a]));
+ const cards=new Map(past.artists.map(a=>[a.id,a]));
+ for(const a of raw.artists){
+  if(!saved.has(a.id))throw Error('The roster has changed. Check the artist list.');
+  for(const field of ['photo','instagram','soundcloud','website','spotify']){
+   if(Object.hasOwn(a,field)&&!cards.get(a.id)[field])throw Error('Check '+field+' for '+a.name+'.');
+  }
+ }
+ const timed=past.stage==='times';
+ const order=timed?past.artists:draft.artists;
+ const artists=order.map(({id})=>{
+  const {owner,notes}=saved.get(id);
+  const a=cards.get(id);
+  return {...a,owner,notes,photo:a.photo.split('=')[1]||'',
+   ...(timed?{start:minute(a.start),end:minute(a.end)}:{})};
+ });
+ // sanitise validates the entire candidate and defaults every permission
+ // and lock to false. Never write to any part of the input draft.
+ const next=sanitise({...draft,notice:past.notice,artists});
+ const changes=[];
+ let permissions=0,locks=0,cleared=0;
+ for(const [i,to] of next.artists.entries()){
+  const from=saved.get(to.id);
+  const reset=approvals.filter(key=>from[key]);
+  permissions+=reset.length;
+  if(from.locked)locks++;
+  const changed=profileFields.filter(key=>from[key]!==to[key]);
+  cleared+=changed.filter(key=>!to[key]).length;
+  const slot=['round','start','end'].some(key=>from[key]!==to[key]);
+  const position=timed&&draft.artists[i]!==from?{before:draft.artists.indexOf(from)+1,after:i+1}:null;
+  if(changed.length||slot||position||from.locked)
+   changes.push({from,to,changed,slot,position});
+ }
+ return {next,changes,permissions,locks,cleared};
+}

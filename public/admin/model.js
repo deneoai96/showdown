@@ -1,0 +1,141 @@
+export const fields={name:70,genres:120,city:80,bio:900,listen:240,instagram:400,soundcloud:400,spotify:400,website:400,credit:120};
+export const knobs={length:[1,120],change:[0,90],reset:[0,90],welcome:[0,240],awards:[0,180]};
+const hosts={instagram:['instagram.com','www.instagram.com'],spotify:['open.spotify.com'],soundcloud:['soundcloud.com','www.soundcloud.com'],website:[]};
+const profiles = {
+  instagram_url: /^https:\/\/www\.instagram\.com\/(?!.*\.\.)([a-z0-9_](?:[a-z0-9_.]{0,28}[a-z0-9_])?)\/$/,
+  soundcloud_url: /^https:\/\/soundcloud\.com\/([a-z0-9_-]{1,50})$/
+};
+const reserved = new Set(['accounts','direct','explore','p','reel','reels','stories','tv',
+  'discover','search','stream','you','upload','settings','charts','messages','pages']);
+
+export function approvedArtistLink(field,url){
+ const match=typeof url==='string'&&profiles[field]?.exec(url);
+ return !!match&&!reserved.has(match[1]);
+}
+const startMs=Date.parse('2027-01-23T06:00:00.000Z');
+export const iso=m=>new Date(startMs+m*60000).toISOString();
+export const clock=m=>Number.isInteger(m)?(Math.floor((m+1020)/60)%12||12)+':'+String(m%60).padStart(2,'0')+(Math.floor((m+1020)/60)%24<12?' am':' pm'):'Unset';
+export const stamp=m=>Number.isInteger(m)?clock(m)+(m>=420?' Sun':' Sat'):'Unset';
+export const media=id=>'https://showdownaus.com/api/portrait?id='+id;
+export class Invalid extends Error {}
+function requireThat(ok,message){if(!ok)throw new Invalid(message)}
+function clean(s,max,key){
+ if(s===undefined)return '';
+ requireThat(typeof s==='string'&&s.length<=max&&!/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(s),'Check '+key+' and use at most '+max+' characters on one line.');
+ return s.normalize('NFC').trim();
+}
+export function profile(input){
+ const r={};
+ for(const [k,max] of Object.entries(fields)){
+  const raw=input[k];
+  const val=clean(['bio','listen'].includes(k)&&typeof raw==='string'?raw.replace(/[\r\n]+/g,' '):raw,max,k);
+  if(val&&Object.hasOwn(hosts,k)){
+   let u;try{u=new URL(val)}catch{}
+   requireThat(u&&val.startsWith('https://')&&!/[\s\\]/.test(val)&&!u.username&&!u.password&&!u.port&&
+    u.hostname.includes('.')&&!/^([0-9.]+|.*\.local)$/.test(u.hostname)&&(!hosts[k].length||hosts[k].includes(u.hostname)),
+    'Use a full, valid https link for '+k+'.');
+   if(k==='instagram'||k==='soundcloud'){
+    requireThat(!u.hash&&!u.search&&!val.includes('?')&&!val.includes('#')&&!val.includes('/../')&&!val.includes('/./'),'Use a direct profile without tracking parameters for '+k+'.');
+    if(k==='instagram'){u.hostname='www.instagram.com';u.pathname=u.pathname.toLowerCase().replace(/\/?$/,'/')}
+    else{u.hostname='soundcloud.com';u.pathname=u.pathname.toLowerCase().replace(/\/$/,'')}
+    requireThat(approvedArtistLink(k+'_url',u.href),'Use a direct artist profile for '+k+'.');
+   }
+   r[k]=u.href;requireThat(r[k].length<=max,'Link too long');
+  }else r[k]=val;
+ }
+ requireThat(r.name&&!/[<>\u2014]/.test(r.name),'Check the display name.');
+ if(input.photo)requireThat(typeof input.photo==='string'&&/^[a-f0-9]{64}$/.test(input.photo),'Invalid portrait.');
+ r.photo=input.photo||'';
+ return r;
+}
+export function sanitise(input){
+ requireThat(input&&Array.isArray(input.artists)&&input.artists.length===25,'Melbourne needs 25 artists.');
+ const d={notice:clean(input.notice,280,'notice')};
+ for(const [key,[low,high]] of Object.entries(knobs)){
+  const n=input[key];requireThat(Number.isInteger(n)&&n>=low&&n<=high,'Check '+key+' ('+low+' to '+high+' min).');d[key]=n;
+ }
+ const ids=new Set(), names=new Set(),destinations=new Set();
+ d.artists=input.artists.map(a=>{
+  requireThat(a&&typeof a.id==='string'&&/^[a-z0-9-]{1,64}$/.test(a.id)&&!ids.has(a.id),'Duplicate or invalid artist ID.');
+  ids.add(a.id);
+  const p=profile(a),slug=p.name.normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+  requireThat(!names.has(slug),'Repeated name: '+p.name);names.add(slug);
+  for(const url of [p.instagram,p.soundcloud])if(url){
+   requireThat(!destinations.has(url),'Duplicate artist link for '+p.name+'.');
+   destinations.add(url);
+  }
+  const r={...p,id:a.id,notes:clean(a.notes,500,'notes'),owner:['Joel','Dene'].includes(a.owner)?a.owner:'',
+   nameOK:a.nameOK===true,photoOK:a.photoOK===true,profileOK:a.profileOK===true,locked:a.locked===true};
+  for(const k of ['round','start','end'])if(a[k]!=null){
+   const n=a[k];requireThat(Number.isInteger(n)&&n>=(k==='round'?1:0)&&n<=(k==='round'?5:540),'Invalid '+k+' for '+p.name+'.');
+   r[k]=n;
+  }
+  return r;
+ });
+ return d;
+}
+export const allGroups=[1,2,3,4,5];
+export function issues(d,stage,groups){
+ if(groups!==undefined&&stage!=='rounds')return ['Choose individual groups only in the Rounds release.'];
+ if(stage==='rounds'&&groups!==undefined&&(!Array.isArray(groups)||!groups.length||
+   groups.length>5||new Set(groups).size!==groups.length||!groups.every(n=>allGroups.includes(n))))
+   return ['Select one or more complete groups. To hide them all, select Lineup.'];
+ if(stage==='hidden')return [];
+ const errors=[];
+ if(!['lineup','rounds','times'].includes(stage))return ['Unknown release.'];
+ for(const a of d.artists)if(!a.nameOK)errors.push('Confirm display name for '+a.name+'.');
+ if(stage==='lineup')return errors;
+ for(let i=1;i<=5;i++){
+  let n=d.artists.filter(a=>a.round===i).length;
+  if((stage==='times'||!groups||groups.includes(i))&&n!==5)errors.push('Round '+i+' has '+n+' of 5 DJs.');
+ }
+ if(stage!=='times')return errors;
+ const list=d.artists.slice().sort((a,b)=>a.start-b.start);
+ list.forEach((a,i)=>{
+  if(!Number.isInteger(a.start)||!Number.isInteger(a.end)||a.end<=a.start||a.end>540||a.start<0){errors.push(a.name+' needs a valid set inside venue hours.');return}
+  let prev=list[i-1];
+  if(!i&&a.start<d.welcome)errors.push('Welcome overlaps '+a.name+'.');
+  if(prev){
+   if(a.round<prev.round)errors.push('Round order changes at '+a.name+'.');
+   const gap=prev.round===a.round?d.change:d.reset;
+   if(a.start<prev.end+gap)errors.push(prev.name+' → '+a.name+' needs '+gap+' minutes clear between sets.');
+  }
+  if(i===24&&a.end+d.reset+d.awards>540)errors.push('Final checks and awards run past 2 am.');
+ });
+ return errors;
+}
+export function arrange(d){
+ let tick=d.welcome;const artists=[];
+ for(let i=1;i<=5;i++){
+  const group=d.artists.filter(a=>a.round===i);
+  requireThat(group.length===5,'Assign five DJs to each round before fitting times.');
+  group.forEach((a,j)=>{
+   if(a.locked){
+    requireThat(Number.isInteger(a.start)&&a.end>a.start,'Unlock '+a.name+' and enter a valid start and end before fitting.');
+    requireThat(a.start>=tick,'Locked slot conflicts with '+a.name+' at '+stamp(a.start)+
+     '. Recover '+(tick-a.start)+' min before this set. Nothing changed.');
+    tick=a.start;
+   }
+   const end=a.locked?a.end:tick+d.length;
+   artists.push({...a,start:tick,end});tick=end+(j===4?d.reset:d.change);
+  });
+ }
+ return {artists,spare:540-tick-d.awards};
+}
+export function release(d,stage,revision,now=Date.now(),groups){
+ const errors=issues(d,stage,groups);requireThat(!errors.length,errors.join(' '));
+ const hidden=stage==='hidden';
+ const artists=hidden?[]:d.artists.map(a=>{
+  const out={id:a.id,name:a.name};
+  if(a.profileOK){
+   for(const k of Object.keys(fields))if(k!=='credit'&&a[k])out[k]=a[k];
+   if(a.photoOK&&a.photo){out.photo=media(a.photo);out.credit=a.credit}
+  }
+  if(stage==='times'||(stage==='rounds'&&(!groups||groups.includes(a.round))))out.round=a.round;
+  if(stage==='times'){out.start=iso(a.start);out.end=iso(a.end)}
+  return out;
+ });
+ artists.sort((a,b)=>stage==='times'?a.start.localeCompare(b.start):a.name.localeCompare(b.name,'en-AU'));
+ const partial=groups&&groups.length<5?{releasedRounds:[...groups].sort((a,b)=>a-b)}:{};
+ return {schema:1,event:'melbourne-2027',revision,...partial,publishedAt:new Date(now).toISOString(),stage,notice:hidden?'':d.notice,artists};
+}
