@@ -1,4 +1,4 @@
-import {planRestore} from './restore.js';
+import {planRestore,planProfileRestore} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
 import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
 import {trackPermissions} from './permissions.js';
@@ -755,9 +755,76 @@ async function publishSelectedProfileRelease(){
  await published('publishProfiles',{artists:approval.ids});
 }
 function currentRestore(){
- const {past,source,snapshot}=restoreTarget;
- if(source!==d||snapshot!==JSON.stringify(d))throw Error('Draft changed. Reopen Activity.');
+ if(!restoreTarget)throw Error('Reopen Activity to review the revision.');
+ const {past,source,snapshot,version}=restoreTarget;
+ if(source!==d||snapshot!==JSON.stringify(d)||version!==state.version)throw Error('Draft changed. Reopen Activity.');
  return planRestore(d,past,past.revision);
+}
+function currentProfileRestore(){
+ cleanOnly();
+ if(!restoreTarget)throw Error('Reopen Activity to review the revision.');
+ const {past,source,snapshot,version}=restoreTarget;
+ if(source!==d||snapshot!==JSON.stringify(d)||version!==state.version)throw Error('Draft changed. Reopen Activity.');
+ return planProfileRestore(d,past,past.revision);
+}
+function profileRestoreChoices(form){
+ return new FormData(form).getAll('restoreField').map(value=>{
+  const [id,key]=value.split(':');return {id,key};
+ });
+}
+function reviewProfileRestore(){
+ const plan=currentProfileRestore();
+ if(!plan)throw Error('This revision has no public profile details.');
+ const value=(key,v,earlier)=>earlier&&(key==='portrait'?!v.photo&&!v.credit:!v)
+  ?'<p class="muted">Not public in this revision. Selecting this clears the draft value.</p>'
+  :recoveryValue(key,v).replaceAll('data-picture=','data-restore-picture=');
+ const rows=plan.rows.map(({id,name,changes})=>'<details class="tile link-details" data-profile-restore="'+id+'" '+(plan.rows.length===1?'open':'')+'><summary><b>'+esc(name)+'</b> <span class="muted">'+changes.length+' changed field'+(changes.length===1?'':'s')+'</span></summary><div class="stack tight">'+changes.map(({key,from,to})=>{
+  const label=labels[key]||'Portrait and image credit';
+  return '<fieldset class="tile resolve"><legend>'+esc(label)+'</legend><div class="compare-grid"><div><b>Saved private draft</b><div>'+value(key,from,false)+'</div></div><div><b>Earlier public revision</b><div>'+value(key,to,true)+'</div></div></div><label class="check"><input type="checkbox" name="restoreField" value="'+id+':'+key+'">Restore '+esc(label)+'</label></fieldset>';
+ }).join('')+'</div></details>').join('');
+ modal('Restore profile fields from revision '+restoreTarget.past.revision,
+  '<p>Choose only the fields you want to copy. Nothing is preselected. Names, private notes, owners, running order, slot locks and announcements stay as they are.</p>'+
+  '<form id="profileRestore" class="stack tight">'+(rows||'<p>No profile fields differ from this revision.</p>')+
+  '<p id="profileRestoreStatus" role="status" aria-live="polite">No fields selected.</p><div class="buttons">'+btn('close','Cancel')+btn('confirmProfileRestore','Copy selected fields to draft','main')+'</div></form>');
+ const form=$('#profileRestore'),confirm=form.querySelector('[data-act=confirmProfileRestore]'),status=$('#profileRestoreStatus');
+ form.onsubmit=e=>e.preventDefault();
+ const update=()=>{
+  const choices=profileRestoreChoices(form);confirm.disabled=true;
+  if(!choices.length){status.textContent='No fields selected.';return}
+  try{
+   const p=plan.apply(choices);
+   status.textContent=p.fields+' field'+(p.fields===1?'':'s')+' across '+p.artists+' artist'+(p.artists===1?'':'s')+' selected. '+p.cleared+' cleared; '+p.profileApprovals+' profile and '+p.photoApprovals+' portrait approvals reset. Save and reapprove separately.';
+   confirm.disabled=false;
+  }catch(ex){status.textContent=ex.message}
+ };
+ form.onchange=update;update();
+ const loadPictures=details=>{
+  if(!details.open)return;
+  details.querySelectorAll('[data-restore-picture]').forEach(el=>{el.dataset.picture=el.dataset.restorePicture;delete el.dataset.restorePicture});
+  portraits(details);
+ };
+ form.querySelectorAll('[data-profile-restore]').forEach(details=>{details.ontoggle=()=>loadPictures(details);loadPictures(details)});
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+async function restoreSelectedProfiles(){
+ const target=restoreTarget,form=$('#profileRestore'),plan=currentProfileRestore();
+ if(!form||!plan)throw Error('Reopen the profile restore review.');
+ const choices=profileRestoreChoices(form);
+ plan.apply(choices);
+ // Historical media may have been removed since publication. Never replace a
+ // saved portrait unless the selected earlier image is still accessible.
+ const ids=[...new Set(choices.filter(c=>c.key==='portrait').map(c=>plan.rows.find(r=>r.id===c.id).changes.find(r=>r.key==='portrait').to.photo).filter(Boolean))];
+ form.inert=true;
+ try{
+  for(let i=0;i<ids.length;i+=4)await Promise.all(ids.slice(i,i+4).map(async id=>{
+   try{const {jpeg}=await api('photo',{id});if(typeof jpeg!=='string'||!jpeg)throw Error('Unavailable');}
+   catch(ex){if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;throw Error('A selected historical portrait is unavailable. Keep the current portrait or select other fields.');}
+  }));
+  if(!form.isConnected||!pop.open||restoreTarget!==target)return;
+  d=currentProfileRestore().apply(choices).next;
+  page='artists';restoreTarget=null;filter='';ownerQueue='';search='';mark();pop.close();render();
+  notice('Selected historical fields copied to this tab. Review approvals and save. The public release is unchanged.');
+ }finally{form.inert=false}
 }
 function reviewRestore(){
  const {past}=restoreTarget;
@@ -1312,13 +1379,15 @@ async function action(key,v){
  case 'past':{
   const p=await api('past',{revision:+v});
   const plan=planRestore(d,p,+v);
-  restoreTarget={past:p,source:d,snapshot:JSON.stringify(d)};
+  restoreTarget={past:p,source:d,snapshot:JSON.stringify(d),version:state.version};
   modal('Revision '+v,'<p>'+esc(stageTitle(p))+' · '+when(p.publishedAt)+'</p><div class="scroll">'+preview(p)+'</div>'+
-   (plan?dirty?'<p>Save or discard your draft to review a restore.</p>':btn('restore','Review draft changes'):''));
+   (plan?dirty?'<p>Save or discard your draft to review a restore.</p>':'<div class="buttons">'+btn('restoreProfiles','Restore selected profile fields','main')+btn('restore','Review full draft restore')+'</div>':''));
   portraits();return;
  }
  case 'restore':cleanOnly();reviewRestore();return;
  case 'confirmRestore':cleanOnly();restore();return;
+ case 'restoreProfiles':reviewProfileRestore();return;
+ case 'confirmProfileRestore':await restoreSelectedProfiles();return;
  case 'backup':{
   const u=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'})),a=document.createElement('a');
   a.href=u;a.download='Showdown-private-draft-'+state.version+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);return;
