@@ -1,4 +1,4 @@
-import {planRestore,planProfileRestore} from './restore.js';
+import {planRestore,planProfileRestore,restoreReviewBlocks} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
 import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
 import {trackPermissions} from './permissions.js';
@@ -782,7 +782,7 @@ function currentProfileRestore(){
  if(!restoreTarget)throw Error('Reopen Activity to review the revision.');
  const {past,source,snapshot,version}=restoreTarget;
  if(source!==d||snapshot!==JSON.stringify(d)||version!==state.version)throw Error('Draft changed. Reopen Activity.');
- return planProfileRestore(d,past,past.revision);
+ return planProfileRestore(d,past,past.revision,state.invites);
 }
 function profileRestoreChoices(form){
  return new FormData(form).getAll('restoreField').map(value=>{
@@ -795,9 +795,9 @@ function reviewProfileRestore(){
  const value=(key,v,earlier)=>earlier&&(key==='portrait'?!v.photo&&!v.credit:!v)
   ?'<p class="muted">Not public in this revision. Selecting this clears the draft value.</p>'
   :recoveryValue(key,v).replaceAll('data-picture=','data-restore-picture=');
- const rows=plan.rows.map(({id,name,changes})=>'<details class="tile link-details" data-profile-restore="'+id+'" '+(plan.rows.length===1?'open':'')+'><summary><b>'+esc(name)+'</b> <span class="muted">'+changes.length+' changed field'+(changes.length===1?'':'s')+'</span></summary><div class="stack tight">'+changes.map(({key,from,to})=>{
+ const rows=plan.rows.map(({id,name,changes,reason})=>'<details class="tile link-details" data-profile-restore="'+id+'" '+(plan.rows.length===1?'open':'')+'><summary><b>'+esc(name)+'</b> <span class="muted">'+changes.length+' changed field'+(changes.length===1?'':'s')+(reason?' · Review in progress':'')+'</span></summary><div class="stack tight">'+(reason?'<p class="warn">'+esc(reason)+'. Finish the review before restoring this artist.</p>':'')+changes.map(({key,from,to})=>{
   const label=labels[key]||'Portrait and image credit';
-  return '<fieldset class="tile resolve"><legend>'+esc(label)+'</legend><div class="compare-grid"><div><b>Saved private draft</b><div>'+value(key,from,false)+'</div></div><div><b>Earlier public revision</b><div>'+value(key,to,true)+'</div></div></div><label class="check"><input type="checkbox" name="restoreField" value="'+id+':'+key+'">Restore '+esc(label)+'</label></fieldset>';
+  return '<fieldset class="tile resolve"><legend>'+esc(label)+'</legend><div class="compare-grid"><div><b>Saved private draft</b><div>'+value(key,from,false)+'</div></div><div><b>Earlier public revision</b><div>'+value(key,to,true)+'</div></div></div><label class="check"><input type="checkbox" name="restoreField" value="'+id+':'+key+'" '+(reason?'disabled':'')+'>Restore '+esc(label)+'</label></fieldset>';
  }).join('')+'</div></details>').join('');
  modal('Restore profile fields from revision '+restoreTarget.past.revision,
   '<p>Choose only the fields you want to copy. Nothing is preselected. Names, private notes, owners, running order, slot locks and announcements stay as they are.</p>'+
@@ -823,34 +823,55 @@ function reviewProfileRestore(){
  form.querySelectorAll('[data-profile-restore]').forEach(details=>{details.ontoggle=()=>loadPictures(details);loadPictures(details)});
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
 }
+// Check selected historical media, then the latest owner/version and review
+// eligibility. Neither read changes the saved draft. A closed review never applies.
+async function restorePreflight(target,form,photos,artists,guard){
+ const active=()=>form.isConnected&&pop.open&&restoreTarget===target;
+ const conflict=()=>{throw Error('The saved draft or artist reviews changed. Close, refresh and review this revision again.')};
+ const ids=[...new Set(photos.filter(Boolean))];
+ form.inert=true;
+ $('#modalmsg').textContent='Checking historical portraits, the saved draft and artist reviews…';
+ try{
+  for(let i=0;i<ids.length;i+=4){
+   await Promise.all(ids.slice(i,i+4).map(async id=>{
+    try{const {jpeg}=await api('photo',{id});if(typeof jpeg!=='string'||!jpeg)throw Error('Unavailable');}
+    catch(ex){if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;throw Error('A selected historical portrait is unavailable. Keep the current portrait or select other fields.');}
+   }));
+   if(!active())return false;
+  }
+  const latest=await api('load');
+  if(!active())return false;
+  guard();
+  if(latest.actor!==state.actor||latest.version!==target.version||!Array.isArray(latest.invites)||!latest.draft||JSON.stringify(latest.draft)!==JSON.stringify(state.draft))conflict();
+  if(restoreReviewBlocks(d,latest.invites).some(row=>artists.has(row.id)))conflict();
+  return true;
+ }catch(ex){
+  if(!active())return false;
+  throw ex;
+ }finally{form.inert=false}
+}
 async function restoreSelectedProfiles(){
  const target=restoreTarget,form=$('#profileRestore'),plan=currentProfileRestore();
  if(!form||!plan)throw Error('Reopen the profile restore review.');
  const choices=profileRestoreChoices(form);
  plan.apply(choices);
- // Historical media may have been removed since publication. Never replace a
- // saved portrait unless the selected earlier image is still accessible.
- const ids=[...new Set(choices.filter(c=>c.key==='portrait').map(c=>plan.rows.find(r=>r.id===c.id).changes.find(r=>r.key==='portrait').to.photo).filter(Boolean))];
- form.inert=true;
- try{
-  for(let i=0;i<ids.length;i+=4)await Promise.all(ids.slice(i,i+4).map(async id=>{
-   try{const {jpeg}=await api('photo',{id});if(typeof jpeg!=='string'||!jpeg)throw Error('Unavailable');}
-   catch(ex){if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;throw Error('A selected historical portrait is unavailable. Keep the current portrait or select other fields.');}
-  }));
-  if(!form.isConnected||!pop.open||restoreTarget!==target)return;
+ const ids=choices.filter(c=>c.key==='portrait').map(c=>plan.rows.find(r=>r.id===c.id).changes.find(r=>r.key==='portrait').to.photo);
+ if(await restorePreflight(target,form,ids,new Set(choices.map(c=>c.id)),currentProfileRestore)){
   d=currentProfileRestore().apply(choices).next;
   page='artists';restoreTarget=null;filter='';ownerQueue='';search='';mark();pop.close();render();
   notice('Selected historical fields copied to this tab. Review approvals and save. The public release is unchanged.');
- }finally{form.inert=false}
+ }
 }
 function reviewRestore(){
  const {past}=restoreTarget;
  const {changes:details,permissions,locks,cleared}=currentRestore();
+ const blocked=restoreReviewBlocks(d,state.invites);
  const pair=(before,after)=>'<div class="bulk-diff"><span><small>Before</small>'+before+
   '</span><span><small>After</small>'+after+'</span></div>';
  const value=(a,k)=>k==='photo'?(a.photo?'Portrait on file':'No portrait'):esc(a[k]||'Blank');
  modal('Review revision '+past.revision,
-  '<p>'+esc(stageTitle(past))+' · Melbourne time. This copy stays in this tab until saved. The public release stays as it is.</p>'+
+  '<div id="fullRestore" class="stack tight"><p>'+esc(stageTitle(past))+' · Melbourne time. This copy stays in this tab until saved. The public release stays as it is.</p>'+
+  (blocked.length?'<div class="tile warn"><b>Full restore blocked while artist reviews are open</b><ul>'+blocked.map(r=>'<li>'+esc(r.name)+' · '+esc(r.reason)+'</li>').join('')+'</ul><p>Finish these reviews or use the selected profile restore for other artists.</p></div>':'')+
   '<div class="bulk-counts">'+[[permissions,'Approvals cleared'],[locks,'Locks removed'],[cleared,'Profile fields cleared']]
    .map(([n,label])=>'<span><strong>'+n+'</strong>'+label+'</span>').join('')+'</div>'+
   '<p>All 25 artists need fresh approval. Private notes, owners and timing settings stay in place. '+
@@ -863,13 +884,16 @@ function reviewRestore(){
    (slot?pair(slotText(from),slotText(to)):'')+
    changed.map(k=>'<p class="mt">'+(labels[k]||'Portrait')+'</p>'+
     pair(value(from,k),k==='photo'&&to.photo?'Earlier portrait':value(to,k))).join('')+'</li>').join('')+'</ul>'+
-  '<div class="buttons">'+btn('close','Cancel')+btn('confirmRestore','Copy to draft for reapproval','main')+'</div>');
+  '<div class="buttons">'+btn('close','Cancel')+btn('confirmRestore','Copy to draft for reapproval','main','',blocked.length?'disabled':'')+'</div></div>');
  pop.scrollTop=0;
  $('#dlgtitle').tabIndex=-1;
  $('#dlgtitle').focus();
 }
-function restore(){
- const {past}=restoreTarget;
+async function restore(){
+ const target=restoreTarget,form=$('#fullRestore'),plan=currentRestore(),{past}=target;
+ if(!form||!plan)throw Error('Reopen the full restore review.');
+ if(restoreReviewBlocks(d,state.invites).length)throw Error('Finish open artist reviews before a full restore.');
+ if(!await restorePreflight(target,form,plan.next.artists.map(a=>a.photo),new Set(d.artists.map(a=>a.id)),currentRestore))return;
  d=currentRestore().next;
  stage=past.stage;groups=[...(past.releasedRounds||allGroups)];page='artists';
  restoreTarget=null;filter='';ownerQueue='';search='';mark();pop.close();render();
@@ -1539,7 +1563,7 @@ async function action(key,v){
   portraits();return;
  }
  case 'restore':cleanOnly();reviewRestore();return;
- case 'confirmRestore':cleanOnly();restore();return;
+ case 'confirmRestore':cleanOnly();await restore();return;
  case 'restoreProfiles':reviewProfileRestore();return;
  case 'confirmProfileRestore':await restoreSelectedProfiles();return;
  case 'backup':{
@@ -1554,9 +1578,9 @@ async function action(key,v){
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  if(busy){
-  // Let touch users cancel a read-only spreadsheet preflight as well as
+  // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&$('#bulkSelection')?.inert)pop.close();
+  if(b.dataset.act==='close'&&['#bulkSelection','#profileRestore','#fullRestore'].some(s=>$(s)?.inert))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
