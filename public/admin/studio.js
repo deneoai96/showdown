@@ -9,7 +9,7 @@ const roundTitle = n => 'Round ' + String(n).padStart(2, '0');
 const profilePath = '/lineup/';
 const eventLink = stage => profilePath + (stage === 'times' ? '?view=times' : '');
 const range = dj => time(dj.start) + ' – ' + time(dj.end) + (date(dj.start) === date(dj.end) ? '' : ' on ' + date(dj.end));
-const paper = '#f5f5f1';
+const paper = '#ffffff';
 
 function el(tag, className, text) {
   const item = document.createElement(tag);
@@ -62,10 +62,10 @@ function image(path) {
   });
 }
 
-function drawPhoto(ctx, photo, height, portrait) {
+function drawPhoto(ctx, photo, height, portrait, focus) {
   const w = photo.naturalWidth, h = photo.naturalHeight;
   const scale = Math.max(1080 / w, height / h);
-  const x = (1080 - w * scale) / 2;
+  const x = (1080 - w * scale) * (portrait ? focus : .5);
   const y = (height - h * scale) * (portrait ? .34 : .52);
   ctx.save();
   if ('filter' in ctx) ctx.filter = 'grayscale(1)';
@@ -132,7 +132,7 @@ function drawArtwork(canvas, state, selection, crest, background) {
   const bottom = height - (tall ? 235 : 64);
   ctx.fillStyle = '#0a0a0a';
   ctx.fillRect(0,0,1080,height);
-  drawPhoto(ctx, background, height, Boolean(dj?.photo));
+  drawPhoto(ctx, background, height, Boolean(dj?.photo), selection.focus);
   const fade = ctx.createLinearGradient(0, 0, 0, height);
   fade.addColorStop(0, '#000e');
   fade.addColorStop(.34, group ? '#000c' : '#0002');
@@ -222,10 +222,11 @@ function offerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-export function studio(container, published) {
+export function studio(container, published, controls) {
+  const {artwork, openPhoto, photoStatus} = controls;
   const shell = el('section','studio');
   container.replaceChildren(shell);
-  const active = () => shell.parentNode === container;
+  const active = () => shell.isConnected && shell.parentNode === container;
   const panel = el('div','art-fallback');
   const header = el('h2','art-heading','Creative studio');
   const note = el('p','art-note','Checking the guest release…');
@@ -236,7 +237,7 @@ export function studio(container, published) {
     note.textContent = 'Publish the lineup to create an artist story or square. Round posters become available when the groups are public.';
     return;
   }
-  const retry = button('Check again', () => studio(container, published));
+  const retry = button('Check again', () => studio(container, published, controls));
   const again = el('div','art-actions');
   again.append(retry);
   function blocked(message) {
@@ -263,6 +264,7 @@ export function studio(container, published) {
     const editor = el('div','art-editor');
     const label = el('span','art-kicker','Public release ' + release.revision);
     const subject = el('select','');
+    subject.id = 'artSubject';
     const artists = el('optgroup','');
     artists.label = 'Artist spotlight';
     for (const dj of release.artists) artists.append(new Option(dj.name, 'artist/' + dj.id));
@@ -273,6 +275,37 @@ export function studio(container, published) {
       for (const n of release.releasedRounds) groups.append(new Option(roundTitle(n), 'round/' + n));
       subject.append(groups);
     }
+    if ([...subject.options].some(option => option.value === artwork.subject)) subject.value = artwork.subject;
+    const photos = el('div','art-photos');
+    const background = el('select','');
+    background.id = 'artSource';
+    const info = el('p','art-note');
+    info.setAttribute('role','status');
+    const position = el('input','');
+    position.type = 'range';
+    position.min = '0';
+    position.max = '100';
+    const crop = input('Story crop · left to right', position);
+    const file = el('input','');
+    file.type = 'file';
+    file.accept = 'image/jpeg,image/png,image/webp';
+    file.hidden = true;
+    const photoActions = el('div','art-actions');
+    const upload = button('Upload portrait', () => {
+      if (!selection?.dj || !active()) return;
+      file.value = '';
+      file.click();
+    });
+    upload.id = 'artUpload';
+    file.addEventListener('change', () => {
+      if (active() && selection?.dj && file.files[0]) openPhoto(selection.dj.id, file.files[0]);
+    });
+    const invite = button('Artist upload link', () => {
+      if (active() && selection?.dj) openPhoto(selection.dj.id);
+    });
+    invite.id = 'artInvite';
+    photoActions.append(upload, invite);
+    photos.append(input('Spotlight background', background), crop, info, photoActions, file);
     const format = el('div','art-actions art-formats');
     format.setAttribute('role','group');
     format.setAttribute('aria-label','Artwork format');
@@ -299,23 +332,44 @@ export function studio(container, published) {
     shortcuts.append(link(release.stage === 'times' ? 'Open printable schedule' : 'Open public lineup', eventLink(release.stage)),
       link('Open venue screen', '/screen/'));
     const disclaimer = el('p','art-note','Confirm permission for promotional use and check the crop and photo credit before posting. Nothing is posted automatically.');
-    editor.append(label, header, input('Artist or round', subject), format, actions, message,
+    editor.append(label, header, input('Artist or round', subject), format, photos, actions, message,
       input('Caption', caption), input('Public link', url), disclaimer, shortcuts);
     grid.append(editor, figure);
     shell.replaceChildren(grid);
-    let selection;
+    let selection, portraitImage;
     async function render(height) {
       const [kind, value] = subject.value.split('/');
-      const dj = kind === 'artist' ? release.artists.find(a => a.id === value) : null;
+      const artist = kind === 'artist' ? release.artists.find(a => a.id === value) : null;
       const group = kind === 'round' ? Number(value) : null;
-      if (!dj && !release.releasedRounds.includes(group)) {
+      if (!artist && !release.releasedRounds.includes(group)) {
         selection = null;
         blocked('Choose an artist or round from the current public release.');
         return;
       }
+      if (!selection || selection.dj?.id !== artist?.id) {
+        portraitImage = null;
+        photos.hidden = !artist;
+        position.value = '50';
+        background.replaceChildren(new Option('SHOWDOWN crowd · Yvette de Wit', 'crowd'));
+        background.disabled = !artist?.photo;
+        if (artist?.photo) {
+          background.prepend(new Option('Published artist portrait', 'portrait'));
+          background.value = 'portrait';
+        }
+        if (artist) {
+          info.textContent = photoStatus(artist.id) || (artist.photo
+            ? 'Choose a background for this export. Your selection won’t change the public profile.'
+            : 'Upload a portrait or share a private link with the artist. Approve and publish the photo before using it here.');
+        }
+      }
+      artwork.subject = subject.value;
+      artwork.height = height;
+      // Only the validated public release can supply an export image and credit.
+      const dj = artist && background.value === 'crowd' ? {...artist, photo:'', credit:''} : artist;
+      crop.hidden = !dj?.photo || height !== 1920;
       const groupUrl = new URL(eventLink(release.stage), site);
       if (group) groupUrl.searchParams.set('round', group);
-      const item = {dj, group, height, link:dj ? profileLink(dj.id) : groupUrl.href};
+      const item = {dj, group, height, focus:Number(position.value) / 100, link:dj ? profileLink(dj.id) : groupUrl.href};
       selection = item;
       story.setAttribute('aria-pressed', String(height === 1920));
       square.setAttribute('aria-pressed', String(height === 1080));
@@ -326,7 +380,11 @@ export function studio(container, published) {
       url.value = item.link;
       caption.value = makeCaption(state, item);
       try {
-        const art = dj?.photo ? await image(new URL(dj.photo).pathname + new URL(dj.photo).search) : crowd;
+        if (dj?.photo && !portraitImage) {
+          const url = new URL(dj.photo);
+          portraitImage = image(url.pathname + url.search);
+        }
+        const art = dj?.photo ? await portraitImage : crowd;
         if (selection !== item || !active()) return;
         drawArtwork(canvas, state, item, crest, art);
         canvas.setAttribute('aria-label', (dj?.name || roundTitle(group)) + ' promotional artwork');
@@ -334,7 +392,10 @@ export function studio(container, published) {
         size.textContent = '1080 × ' + height + ' px · PNG';
         save.disabled = false;
       } catch {
-        if (selection === item) size.textContent = 'The approved image couldn’t load. Check the portrait or try another format.';
+        if (selection === item) {
+          portraitImage = null;
+          size.textContent = 'The approved image couldn’t load. Try again or choose the crowd photo.';
+        }
       }
     }
     async function download() {
@@ -371,7 +432,9 @@ export function studio(container, published) {
       }
     }
     subject.addEventListener('change', () => render(selection.height));
-    await render(1920);
+    background.addEventListener('change', () => render(selection.height));
+    position.addEventListener('input', () => render(selection.height));
+    await render(artwork.height === 1080 ? 1080 : 1920);
   }
   load().catch(() => blocked('Couldn’t verify the public version or load the artwork. Reconnect and try again.'));
 }

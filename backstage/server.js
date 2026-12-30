@@ -1,6 +1,7 @@
 import {statement as ps,storageFor} from './storage.js';
 import {parsePublication} from './publication.js';
 import {owners} from './owners.js';
+import {signInEmail} from './sign-in-email.js';
 import {seed,ids,initialTime,initialRevision} from './seed.js';
 import {profile,sanitise,release,Invalid,media} from '../public/admin/model.js';
 const site='https://showdownaus.com',project='https://tnagrhznsoieoqozeycw.supabase.co';
@@ -217,8 +218,7 @@ export function pages({request,env}){
    if(!env.RESEND_API_KEY?.startsWith('re_'))throw Error();
    const response=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(8000),redirect:'manual',
     headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'backstage/'+id},
-    body:JSON.stringify({from:'SHOWDOWN <admin@showdownaus.com>',to:[email],subject:'Your Backstage sign-in code',
-     text:'Your SHOWDOWN Backstage code is '+code+'. Enter it in the browser where you requested it within ten minutes. Never share this code. If you did not request access, ignore this email.'})});
+    body:JSON.stringify({from:'SHOWDOWN <admin@showdownaus.com>',to:[email],...signInEmail(code)})});
    if(!response.ok||!(await response.json())?.id)throw Error();
   }
  });
