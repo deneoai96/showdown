@@ -9,7 +9,7 @@ let state, revision = 0, generation = 0, lastChecked = 0, timer, idle, rotation;
 // Retain only the display position through a temporary interruption. A round
 // number is stable when a new announcement changes the order of public pages.
 let page = 0, selectedRound;
-const track = releaseTracker(() => state?.release);
+const track = releaseTracker();
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Before groups are announced, rotate A–Z pages. Once a group is announced,
@@ -48,16 +48,24 @@ function stale() {
   clear('Awaiting update', 'We can’t verify the current lineup. Please check with the host.');
 }
 
+function showEdition() {
+  const {listing, release} = state;
+  const text = listing.city + ' · ' + day(listing.starts_at) + ' · ' +
+    (release.stage === 'times' ? 'Scheduled sets · Melbourne time' : listing.venue);
+  const edition = $('edition');
+  if (edition.textContent !== text) edition.textContent = text;
+}
+
 function show() {
   if (!state) return;
-  const {listing, release} = state;
+  const {release} = state;
   const grouped = release.stage !== 'lineup', timed = release.stage === 'times';
   selectedRound = release.releasedRounds[page];
   const number = selectedRound ?? page + 1;
   const entries = grouped ? release.artists.filter(a => a.round === number)
     : release.artists.slice(page * 5, page * 5 + 5);
   const prefix = grouped ? 'Round ' : 'Artists A–Z  /  ';
-  $('edition').textContent = listing.city + ' · ' + day(listing.starts_at) + ' · ' + (timed ? 'Scheduled sets · Melbourne time' : listing.venue);
+  showEdition();
   $('headline').textContent = prefix + String(number).padStart(2, '0') + ' / 05';
   $('message').hidden = true;
   $('notice').hidden = !release.notice;
@@ -118,6 +126,13 @@ async function refresh() {
       revision = next.release.revision;
       state = next;
       show();
+    } else {
+      // The event snapshot is independently verified on each poll. A venue or
+      // date correction need not create a new artist release. Apply the current
+      // snapshot without rebuilding cards, changing groups or restarting the
+      // operator's rotation timer.
+      state = next;
+      showEdition();
     }
     lastChecked = Date.now();
   } catch {
