@@ -65,6 +65,9 @@ h1 img{position:absolute;left:0;top:50%;width:100%;height:auto;transform:transla
 .section .kicker{font-weight:700}
 .plain,details p{line-height:1.6;font-size:clamp(16px,1.25vw,24px);letter-spacing:-.01em;text-wrap:pretty;max-width:47ch}
 .plain+.plain{margin-top:1em}
+#event-update:empty{margin:0}
+#event-update:not(:empty){border-left:2px solid;padding-left:1em;margin:1.5em 0;overflow-wrap:anywhere}
+.when,.venue-details,.venue-jump{overflow-wrap:anywhere}
 .logistics{border-top:1px solid #fff6}
 dl>div{display:grid;grid-template-columns:22% auto;gap:10px;align-items:baseline;padding:clamp(21px,1.9vw,45px) 0;border-bottom:1px solid #fff4}
 dt{color:#aaa}
@@ -359,6 +362,13 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
  .dj-name{font-size:20px}
  .dj-profile.instagram + .share-dj{margin-left:0}
 }
+#guest-lineup:not([hidden]){display:inline-flex;margin-top:20px;color:#111;background:#fff;padding:14px 20px;font-weight:bold;border:1px solid #999}
+#guest-lineup:not([hidden]):hover{color:#fff;background:#111}
+#retry-lineup{min-height:44px;text-decoration:underline;text-underline-offset:4px}
+#saved-only{white-space:nowrap}
+.dj-name:focus-visible,.dj-name:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+#dj-list:empty{display:none}
+@media(max-width:530px){.footer-top{flex-wrap:wrap}}
 
 /* Venue and travel */
 .event.section{grid-template-columns:minmax(0,1fr) minmax(340px,1fr);gap:clamp(36px,7vw,156px)}
@@ -378,6 +388,10 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
 .venue-details strong{text-transform:uppercase;letter-spacing:.005em;font-weight:600}
 .venue-body svg{flex:none;width:1em;height:1em}
 .venue-details>svg,.venue-btn.primary svg{width:.94em;height:.94em}
+.venue-details>div{min-width:0;overflow-wrap:anywhere}
+.venue-body a[aria-disabled="true"],
+.venue-pair:has(#venue-uber[aria-disabled="true"]){display:none}
+.venue-pair #google-maps[aria-disabled="true"]+button{grid-column:1/-1}
 #venue-address{color:#cccbcf;margin-top:2px;user-select:text;-webkit-user-select:text}
 .venue-hint{font-size:.82em;color:#afafb5;margin-top:2px}
 #travel{border:0;min-width:0;margin:0;padding:0}
@@ -397,9 +411,10 @@ nav{left:50%;gap:clamp(20px,2.6vw,52px)}
 .venue-btn:active,.travel-options input:active+span{filter:brightness(.82)}
 @media(hover:hover){.venue-btn:hover,.travel-options input:hover+span{border-color:#fff9;filter:brightness(1.12)}}
 #ride-hint{text-wrap:balance;margin-top:8px;color:#c0bfc4}
+#cancel-ride{width:100%;margin-top:8px}
 #manual-address{margin-top:12px;font-size:.9em}
-#address-value{display:block;background:#222;color:white;width:100%;border:1px solid #888;padding:10px;margin-top:5px;font-size:1rem}
-#continue-ride{display:inline-block;padding:12px 0;text-decoration:underline}
+#address-value{display:block;background:#222;color:white;width:100%;border:1px solid #888;padding:10px;margin-top:12px;font-size:1rem}
+#continue-ride{display:inline-block;min-height:44px;padding:12px 0;text-decoration:underline}
 @media(min-width:801px) and (max-width:900px){
  .event.section{gap:36px}
  .event.section h2{font-size:7.5vw}

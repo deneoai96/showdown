@@ -1,0 +1,56 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+import os
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+ g=b.new_page(viewport={'width':390,'height':860})
+ g.set_default_timeout(3500)
+ g.clock.set_fixed_time('2027-01-01T00:00:00Z')
+ g.route('https://**/*',lambda route:route.abort())
+ errors=[]
+ g.on('pageerror',lambda e:errors.append(str(e)))
+ g.on('request',lambda r:errors.append(r.url[:55]) if r.url.startswith('http') else None)
+ g.on('dialog',lambda d:d.accept())
+ g.goto(Path('SHOWDOWN-Rehearsal.html').resolve().as_uri())
+ try:
+  g.wait_for_selector('.hero');g.wait_for_timeout(250)
+  g.locator('a[href="/lineup/"]').click()
+  f=g.frame_locator('#guestFrame')
+  f.locator('#search').fill('@JESSJES_')
+  assert f.locator('#artists [data-artist]').count()==1
+  f.locator('#artists [data-artist]').filter(has_text='BASSBREWER').press('Enter')
+  # Wait for the moving profile and its embedded typeface before tapping checkout.
+  f.locator('dialog[open]').evaluate('el => Promise.all([el.ownerDocument.fonts.ready, ...el.getAnimations().map(a => a.finished)]).then(() => true)')
+  f.locator('[data-tickets]').click()
+  f.locator('#feedback',has_text='Ticket checkout is disabled in this rehearsal.').wait_for()
+  f.locator('#close').click()
+  f.locator('#tickets').click()
+  f.locator('#status',has_text='Ticket checkout is disabled in this rehearsal.').wait_for()
+  g.click('#leaveGuest')
+  g.click('[data-act=sample]')
+  g.fill('[name=welcome]', '11')
+  g.click('[data-act=arrange]')
+  assert '25 changes' in g.inner_text('#pop') and '12:12 am Sun' in g.inner_text('#pop')
+  g.click('[data-act=confirmFit]')
+  assert g.locator('[data-time=start]').first.input_value() == '17:11'
+  g.fill('[name=welcome]', '10')
+  g.click('[data-act=arrange]')
+  g.click('[data-act=confirmFit]')
+  g.click('[data-act=save]');g.click('nav [data-val=publish]');g.click('[data-act=stage][data-val=times]');g.click('[data-act=confirmRelease]');g.check('[name=approveRelease]');g.click('[data-act=publish]');g.wait_for_selector('#feedResult[data-result=ok]');g.click('nav [data-val=studio]');g.wait_for_selector('canvas')
+  g.wait_for_selector('canvas:visible')
+  # Reopening the sandbox must give the embedded document a real layout.
+  for _ in range(2):
+   g.locator('a[href="/screen/"]').click()
+   f.locator('#artists .row').first.wait_for()
+   assert f.locator('#artists .row').count()==5
+   f.locator('#next').click()
+   f.locator('#refresh').click()
+   f.locator('#refresh:enabled').wait_for()
+   assert f.locator('#headline').text_content()=='Round 02 / 05'
+   g.click('#leaveGuest')
+   g.locator('#guestFrame:not([srcdoc])').wait_for(state='attached')
+  assert not errors,errors
+  print('Passed offline release, guest details, artwork and repeated venue previews.',errors)
+ except Exception as e:
+  print(str(e),errors,g.locator('body').inner_text()[:500]);raise
+ finally:b.close()

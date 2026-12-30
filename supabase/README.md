@@ -1,3 +1,7 @@
+# Backstage deployment
+
+See [the Supabase release guide](../docs/supabase-deploy.md) for the new, separate Backstage schema. On the existing SHOWDOWN project, leave the event and interest migrations below intact.
+
 # SHOWDOWN event schedule
 
 Apply the event migration in `migrations/20261229004752_showdown_events.sql` once to the SHOWDOWN project. Confirm that `public.showdown_events` is unused beforehand. If using the dashboard SQL Editor, execute the complete file as one transaction. The file deliberately stops if a table already exists.

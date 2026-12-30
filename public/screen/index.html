@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#080808">
+<title>Venue screen | SHOWDOWN Melbourne</title>
+<link rel="icon" href="/assets/icon.png">
+<link rel="preload" href="/assets/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/screen/screen.css">
+<script type="module" src="/screen/screen.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><p id="edition">SHOWDOWN Melbourne</p><h1 id="headline">Checking lineup</h1></div>
+    <img src="/assets/championship.png" alt="SHOWDOWN Championship">
+  </header>
+  <p id="message" role="status">Waiting for the latest public release.</p>
+  <div id="artists" hidden></div>
+  <aside id="notice" hidden></aside>
+  <footer>
+    <a href="/lineup/">showdownaus.com/lineup</a>
+    <span id="updated"></span>
+  </footer>
+</main>
+<nav aria-label="Venue screen controls">
+  <button type="button" id="prev" aria-label="Previous group" disabled>Previous</button>
+  <button type="button" id="cycle" disabled>Pause</button>
+  <button type="button" id="next" aria-label="Next group" disabled>Next</button>
+  <button type="button" id="refresh">Refresh</button>
+  <button type="button" id="fullscreen" hidden>Full screen</button>
+</nav>
+</body>
+</html>

@@ -7,7 +7,11 @@ const port = Number(process.env.PORT||4173);
 createServer(async(req,res)=>{
   try{
     const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
-    const file=resolve(dir,'.'+(path==='/'?'/index.html':path));
+    if(path==='/tickets'||path==='/directions'){
+      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});
+      return res.end('SHOWDOWN preview. Live ticket and venue checks are disabled.');
+    }
+    const file=resolve(dir,'.'+(path.endsWith('/')?path+'index.html':path));
     if(!file.startsWith(dir+sep)||!types[extname(file)])throw Error();
     const bytes=await readFile(file);
     res.writeHead(200,{'Content-Type':types[extname(file)],'X-Content-Type-Options':'nosniff'});
