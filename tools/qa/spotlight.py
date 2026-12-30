@@ -44,6 +44,8 @@ def publish(page, stage='lineup'):
     action(page, 'confirmRelease')
     if page.locator('dialog [name=approveLinks]').count():
         page.check('dialog [name=approveLinks]')
+    if page.locator('dialog [name=approveProfiles]').count():
+        page.check('dialog [name=approveProfiles]')
     page.check('dialog [name=approveRelease]')
     action(page, 'publish')
     page.wait_for_selector('dialog', state='hidden')
