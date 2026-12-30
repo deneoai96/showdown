@@ -2,7 +2,7 @@ import {planRestore,planProfileRestore} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
 import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
 import {trackPermissions} from './permissions.js';
-import {bulkPlan} from './bulk.js';
+import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan} from './recovery.js';
 import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan} from './model.js';
 import {studio} from './studio.js';
@@ -991,16 +991,16 @@ function paste(text='',line){
   area.scrollTop=(line-1)*parseFloat(getComputedStyle(area).lineHeight||'24');
  }
 }
-function bulkCard(row,choice=false){
+function bulkCard(row,choice=false,extra=''){
  const fields=row.fields.map(({key,from,to})=>{
   const label=key==='round'?'Round':key==='city'?'City':key==='genres'?'Genres':key==='notes'?'Organiser notes':labels[key];
   return '<div><b>'+label+'</b><div class="bulk-diff"><span><small>Before</small>'+esc(from??'')+
    (!from?'Blank':'')+'</span><span><small>After</small>'+esc(to)+'</span></div></div>';
  }).join('');
  return '<li class="tile stack tight"><h3><small>Row '+row.line+'</small> '+esc(row.name)+'</h3>'+
-  (choice?'<label class="check"><input type="checkbox" name="profileImportArtist" value="'+esc(row.id)+'">Import details for '+esc(row.name)+'</label>':'')+fields+
-  (row.reset?'<p class="warn">Profile approval will be cleared.</p>':'')+
-  (row.slot?'<p class="warn">Clears '+esc(stamp(row.slot.start))+' to '+esc(stamp(row.slot.end))+' \u00b7 Melbourne time</p>':'')+'</li>';
+  (choice?'<label class="check"><input type="checkbox" name="profileImportArtist" value="'+esc(row.id)+'">Import details for '+esc(row.name)+'</label>':'')+extra+fields+
+  (row.reset?'<p class="warn">'+(choice||extra?'If included, profile approval will be cleared.':'Profile approval will be cleared.')+'</p>':'')+
+  (row.slot?'<p class="warn">'+(extra?'If included, clears ':'Clears ')+esc(stamp(row.slot.start))+' to '+esc(stamp(row.slot.end))+' \u00b7 Melbourne time</p>':'')+'</li>';
 }
 function reviewProfileImport(plan,data,source,base,snapshot){
  const text=$('#paste').value,{changes,unchanged,skipped}=plan;
@@ -1063,11 +1063,9 @@ async function applyProfileImport(){
 function reviewBulk(){
  const text=$('#paste').value;
  const plan=bulkPlan(d,text);
- const {changes,unchanged,errors,skipped=[]}=plan;
- const kept=skipped.length?'<div class="tile"><h3>Skipped fields</h3><ul>'+skipped.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></div>':'';
- const slots=changes.filter(row=>row.slot).length;
- const resets=changes.filter(row=>row.reset).length;
- bulkReview={text,plan,source:d};
+ const {changes,unchanged,errors}=plan;
+ const reviews=new Map(changes.map(row=>[row.id,bulkRowReview(row,state.invites,state.published)]));
+ bulkReview={kind:'spreadsheet',text,plan,reviews,source:d,base:state,version:state.version,snapshot:JSON.stringify(d)};
  const edit=btn('editBulk','Edit rows');
  const same=unchanged.length?'<details class="bulk-same"><summary>Unchanged \u00b7 '+unchanged.length+'</summary><ul>'+
   unchanged.map(row=>'<li>Row '+row.line+' \u00b7 '+esc(row.name)+'</li>').join('')+'</ul></details>':'';
@@ -1076,32 +1074,86 @@ function reviewBulk(){
    '<ul class="bulk-list">'+errors.map(e=>'<li class="tile">'+(e.line?btn('fixRow','Edit row '+e.line,'',e.line):'')+
     '<p>'+esc(e.message)+'</p></li>').join('')+'</ul>'+edit);
  }else if(!changes.length){
-  modal('No changes','<p>The pasted values match this draft. Approvals and set times are unchanged.</p>'+kept+same+edit);
+  modal('No changes','<p>The pasted values match this draft. Approvals and set times are unchanged.</p>'+same+edit);
  }else{
+  const cards=changes.map(row=>{
+   const review=reviews.get(row.id);
+   const choice='<label class="check"><input type="checkbox" name="bulkArtist" value="'+esc(row.id)+'" '+(review.blocked?'disabled':'checked')+'>Include '+esc(row.name)+'</label>';
+   const warning=review.blocked?'<p class="warn">This row has a pending artist review or reply. Remove its city/genre changes or resolve the artist card first. Round-only rows are still allowed.</p>':'';
+   const publicValues=review.publicFields.map(f=>'<p class="muted">Currently public · '+esc(labels[f.key])+': '+esc(f.value)+'</p>').join('');
+   return bulkCard(row,false,choice+warning+publicValues);
+  }).join('');
   modal('Review bulk update',
-   '<div class="bulk-counts"><span><strong>'+changes.length+'</strong> Artists changing</span><span><strong>'+resets+'</strong> Approvals cleared</span>'+
-    '<span><strong>'+slots+'</strong> Slots cleared</span></div>'+
-   '<p>Changes stay in this tab until you save the draft.</p>'+kept+
-   (resets?'<p class="warn">Reapprove changed profiles before publishing or their links and photos will disappear from the next release.</p>':'')+same+
-   '<ol class="bulk-list">'+changes.map(row=>bulkCard(row)).join('')+'</ol>'+
-   (slots?'<label class="check warn"><input id="confirmClears" required type="checkbox">I understand that moving rounds clears the set times shown above.</label>':'')+
-   '<div class="buttons">'+edit+btn('applyBulk','Apply to draft','main')+'</div>');
+   '<p>All eligible changed rows are selected. Uncheck any row you want to leave alone. Swaps between full rounds must include both sides. Changes stay in this tab until you save the draft.</p>'+same+
+   '<form id="bulkSelection" class="stack tight"><div class="buttons">'+btn('bulkSelectAll','Select all eligible')+btn('bulkSelectNone','Clear selection')+'</div>'+
+   '<div class="bulk-counts" role="status" aria-live="polite" aria-atomic="true"><span><strong id="bulkCount"></strong> Artists selected</span><span><strong id="bulkResets"></strong> Approvals cleared</span>'+
+    '<span><strong id="bulkSlots"></strong> Slots cleared</span></div>'+
+   '<div id="bulkSelectionErrors" class="warn" role="alert"></div>'+
+   '<p class="warn" id="bulkApprovalWarning" hidden>Reapprove changed profiles before publishing or their links and photos may be withheld from the next release.</p>'+
+   '<ol class="bulk-list">'+cards+'</ol>'+
+   '<label class="check warn" id="bulkClearWarning" hidden><input id="confirmClears" type="checkbox">I understand that moving the selected rounds clears the set times shown above.</label>'+
+   '<div class="buttons">'+edit+btn('applyBulk','Apply selected to draft','main')+'</div></form>');
+  const form=$('#bulkSelection');
+  form.onsubmit=e=>e.preventDefault();
+  form.onchange=e=>{if(e.target.name==='bulkArtist')updateBulkSelection(true)};
+  updateBulkSelection();
  }
  pop.scrollTop=0;
  $('#dlgtitle').tabIndex=-1;
  $('#dlgtitle').focus();
 }
-function applyBulk(){
- if(bulkReview?.kind==='profiles'||!bulkReview?.plan.draft||bulkReview.source!==d)throw Error('Preview the latest draft first.');
+function selectedBulkRows(){
+ return all('#bulkSelection [name=bulkArtist]:checked:not(:disabled)').map(el=>el.value);
+}
+function updateBulkSelection(resetConsent=false){
+ const ids=selectedBulkRows(),next=bulkReview.plan.select(ids),rows=next.changes;
+ const slots=rows.filter(row=>row.slot).length;
+ $('#bulkCount').textContent=rows.length+' / '+bulkReview.plan.changes.length;
+ $('#bulkResets').textContent=rows.filter(row=>row.reset).length;
+ $('#bulkSlots').textContent=slots;
+ $('#bulkSelectionErrors').textContent=[...new Set(next.errors.map(e=>e.message))].join(' ')+(next.errors.length?' Select the matching moves or edit the rows.':'');
+ $('#bulkApprovalWarning').hidden=!rows.some(row=>row.fields.some(f=>f.key!=='round'));
+ $('#bulkClearWarning').hidden=!slots;
  const confirm=$('#confirmClears');
- if(confirm&&!confirm.reportValidity())return;
- const {draft,changes}=bulkReview.plan;
- d=draft;
- dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
- bulkReview=null;
- pop.close();render();
- $('[data-act=paste]')?.focus({preventScroll:true});
- notice(changes.length+' artist'+(changes.length===1?'':'s')+' updated in this tab. '+(dirty?'Save draft when ready.':'Matches the saved draft.'));
+ confirm.required=!!slots;confirm.disabled=!slots;
+ if(resetConsent||!slots)confirm.checked=false;
+ $('[data-act=applyBulk]').disabled=!next.draft;
+}
+function chooseBulkRows(checked){
+ all('#bulkSelection [name=bulkArtist]:not(:disabled)').forEach(el=>{el.checked=checked});
+ updateBulkSelection(true);
+}
+async function applyBulk(){
+ const review=bulkReview,form=$('#bulkSelection');
+ const guard=()=>{
+  if(!review||review.kind!=='spreadsheet'||!form||review!==bulkReview||!review.plan.draft||
+     review.source!==d||review.base!==state||review.version!==state.version||review.snapshot!==JSON.stringify(d))
+   throw Error('Draft changed. Preview the spreadsheet again.');
+ };
+ guard();
+ const ids=selectedBulkRows(),next=review.plan.select(ids);
+ if(!next.draft||ids.some(id=>review.reviews.get(id)?.blocked))throw Error('Select eligible rows with a valid round allocation.');
+ const confirm=$('#confirmClears');
+ if(confirm.required&&!confirm.reportValidity())return;
+ form.inert=true;
+ $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
+ try{
+  let latest;
+  try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
+  if(!pop.open||!form.isConnected||review!==bulkReview)return;
+  guard();
+  const conflict=()=>{throw Error('The saved draft or artist reviews changed. Keep your edits, refresh or compare the saved version, then preview the spreadsheet again.')};
+  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
+     !Array.isArray(latest.published?.artists))conflict();
+  for(const row of next.changes){
+   const fresh=bulkRowReview(row,latest.invites,latest.published);
+   if(fresh.blocked||JSON.stringify(fresh)!==JSON.stringify(review.reviews.get(row.id)))conflict();
+  }
+  d=next.draft;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+  bulkReview=null;pop.close();render();
+  $('[data-act=paste]')?.focus({preventScroll:true});
+  notice(next.changes.length+' artist'+(next.changes.length===1?'':'s')+' updated in this tab. '+(dirty?'Save draft when ready.':'Matches the saved draft.'));
+ }finally{form.inert=false}
 }
 let portraitReview=null,portraitUploading=false,portraitDialog=false;
 const portraitSkip=(a,invites,published=state.published)=>a.photo?'Already has a portrait':a.credit?'Has an image credit to review':
@@ -1399,7 +1451,9 @@ async function action(key,v){
  case 'confirmProfileImport':await applyProfileImport();return;
  case 'editBulk':paste(bulkReview.text);return;
  case 'fixRow':paste(bulkReview.text,+v);return;
- case 'applyBulk':applyBulk();return;
+ case 'bulkSelectAll':chooseBulkRows(true);return;
+ case 'bulkSelectNone':chooseBulkRows(false);return;
+ case 'applyBulk':await applyBulk();return;
  case 'portraitBatch':choosePortraitBatch();return;
  case 'previewPortraitBatch':await previewPortraitBatch();return;
  case 'applyPortraitBatch':await applyPortraitBatch();return;
@@ -1498,7 +1552,13 @@ async function action(key,v){
  }
 }
 document.addEventListener('click',async e=>{
- const b=e.target.closest('[data-act]');if(!b||busy)return;
+ const b=e.target.closest('[data-act]');if(!b)return;
+ if(busy){
+  // Let touch users cancel a read-only spreadsheet preflight as well as
+  // keyboard users pressing Escape. Its late response is ignored.
+  if(b.dataset.act==='close'&&$('#bulkSelection')?.inert)pop.close();
+  return;
+ }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
  busy=true;b.disabled=true;
  try{
@@ -1525,8 +1585,8 @@ document.addEventListener('click',async e=>{
  }
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const profileImportClosed=bulkReview?.kind==='profiles';pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
-  if(profileImportClosed)$('[data-act=paste]')?.focus({preventScroll:true});
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+  if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
