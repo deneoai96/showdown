@@ -21,7 +21,7 @@ const icons=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M5 21v-3a5 5 
 const rehearsal=location.hostname==='127.0.0.1';
 const review=new URLSearchParams(location.hash.slice(1)).get('review');
 if(review)history.replaceState(null,'',location.pathname);
-let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',search='',busy=false,restoreTarget=null,linkValue='';
+let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
@@ -105,6 +105,37 @@ const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
 const signalled=a=>!!inviteFor(a)?.suggestion;
 const jump=(key,text)=>btn('go',text,'',key);
 function home(){
+ {
+ const total=d.artists.length;
+ const namesReady=d.artists.filter(a=>a.nameOK).length;
+ const profilesReady=d.artists.filter(a=>a.profileOK).length;
+ const portraitsReady=d.artists.filter(a=>a.photo&&a.photoOK).length;
+ const roundsReady=d.artists.filter(a=>a.round).length;
+ const timesReady=d.artists.filter(a=>a.start!=null&&a.end!=null).length;
+ const replies=d.artists.filter(a=>signalled(a)).length;
+ const attention=(!namesReady?1:0)+(!profilesReady?1:0)+replies;
+ const metric=(label,value,detail,action)=>'<button class="dash-metric" data-act="go" data-val="'+action+'"><span class="eyebrow">'+label+'</span><strong>'+value+'</strong><small>'+detail+'</small><span class="dash-arrow" aria-hidden="true">↗</span></button>';
+ const action=(label,detail,target,kind='')=>'<button class="dash-action '+kind+'" data-act="go" data-val="'+target+'"><span><b>'+label+'</b><small>'+detail+'</small></span><span aria-hidden="true">→</span></button>';
+ const readiness=[
+  ['Artist names',namesReady,total,namesReady===total],
+  ['Profile approvals',profilesReady,total,profilesReady===total],
+  ['Portrait approvals',portraitsReady,total,portraitsReady===total],
+  ['Round assignments',roundsReady,total,roundsReady===total],
+  ['Set times',timesReady,total,timesReady===total]
+ ];
+ $('#view').innerHTML='<section class="hero dashboard-hero"><div><span class="tag">SHOWDOWN / Organiser command centre</span><h1>Make the next move.</h1><p>Everything that needs attention before the next controlled release, in one place.</p></div><div class="dashboard-state"><span class="eyebrow">Public release</span><strong>'+esc(state.published.stage==='hidden'?'Private':'v'+state.published.revision)+'</strong><small>'+esc(stageTitle(state.published))+' · '+when(state.published.publishedAt)+'</small></div></section>'+
+ '<section class="command-grid" aria-label="Backstage readiness">'+metric('Artists',total,'Confirmed roster','artists')+metric('Needs attention',attention,attention?'Replies or approvals waiting':'No urgent queue','artists')+metric('Portraits',portraitsReady,total+' approved for spotlight','artists')+metric('Set times',timesReady,total+' scheduled','times')+'</section>'+
+ '<div class="dashboard-columns"><section class="card stack tight"><div class="row"><div><span class="eyebrow">Next actions</span><h2>Keep the release moving</h2></div><span class="pill">'+(attention?'Action needed':'Ready')+'</span></div>'+
+ (replies?action('Review artist replies',replies+' private response'+(replies===1?'':'s')+' waiting','artists','priority'):'')+
+ (namesReady<total?action('Clear name approvals',(total-namesReady)+' artist'+(total-namesReady===1?'':'s')+' need a name check','artists','priority'):'')+
+ (profilesReady<total?action('Complete profile review',(total-profilesReady)+' profile'+(total-profilesReady===1?'':'s')+' need organiser approval','artists'):'')+
+ (roundsReady<total?action('Assign rounds',(total-roundsReady)+' artists remain unassigned','rounds'):'')+
+ (timesReady<total?action('Prepare set times',(total-timesReady)+' artists have no complete time','times'):'')+
+ (!replies&&namesReady===total&&profilesReady===total&&roundsReady===total&&timesReady===total?action('Review the next release','Open the controlled publisher','publish','priority'):'')+
+ '</section><section class="card stack tight"><div class="row"><div><span class="eyebrow">Release readiness</span><h2>Guest-facing checks</h2></div><span class="pill">'+readiness.filter(x=>x[3]).length+'/'+readiness.length+'</span></div><div class="readiness-list">'+readiness.map(([label,value,max,ok])=>'<div class="readiness-row"><span><b>'+label+'</b><small>'+value+' / '+max+'</small></span><span class="readiness-bar"><i style="width:'+Math.round(value/max*100)+'%"></i></span><strong class="'+(ok?'ready':'pending')+'">'+(ok?'Ready':'Open')+'</strong></div>').join('')+'</div><div class="buttons">'+btn('go','Open publisher','main','publish')+'<a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page ↗</a></div></section></div>'+
+ '<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
+ }
+ return;
  const total=d.artists.length,cleared=d.artists.filter(a=>a.nameOK).length,grouped=d.artists.filter(a=>a.round).length,
  timed=d.artists.filter(a=>a.end>a.start).length,waiting=d.artists.filter(signalled).length;
  const metric=(title,n,tip)=>'<div class="card"><span class="eyebrow">'+title+'</span><span class="number">'+n+'<span class="muted"> / '+total+'</span></span><div class="track"><div style="width:'+100*n/total+'%"></div></div><div class="mt"><small>'+tip+'</small></div></div>';
@@ -124,6 +155,30 @@ function historyRow(h){
  return h?'<div class="line"><div><b>'+esc(h.action)+'</b><small>'+esc(h.actor)+' · '+when(h.changed)+'</small></div>'+(h.released?btn('past','v'+h.revision,'',h.revision):'')+'</div>':'<p class="muted">Melbourne roster and public artist links imported.</p>';
 }
 function activity(){
+ const redraw=()=>{
+  const query=activitySearch.trim().toLowerCase();
+  const allRows=state.history||[];
+  const rows=allRows.filter(h=>{
+   const haystack=JSON.stringify(h).toLowerCase();
+   if(query&&!haystack.includes(query))return false;
+   if(activityKind==='releases'&&!h.released)return false;
+   if(activityKind==='access'&&!/sign|login|logout|session|code/i.test(h.action||''))return false;
+   if(activityKind==='draft'&&(h.released||/sign|login|logout|session|code/i.test(h.action||'')))return false;
+   return true;
+  });
+  $('#activityCount').textContent=rows.length+' of '+allRows.length+' changes';
+  $('#activityRows').innerHTML=rows.length?rows.map(historyRow).join(''):'<p class="muted">No activity matches this filter.</p>';
+ };
+ $('#view').innerHTML=heading('Activity','Search by owner, artist or action, then open an earlier release to compare it with the current draft.')+
+ '<div class="card stack tight"><div class="flex"><label class="grow">Search activity<input id="activitySearch" type="search" value="'+esc(activitySearch)+'" aria-label="Search activity" placeholder="Owner, artist or action"></label>'+
+ '<label>Show<select id="activityKind" aria-label="Filter activity type"><option value="">All changes</option><option value="releases">Public releases</option><option value="draft">Draft changes</option><option value="access">Access events</option></select></label></div>'+
+ '<div class="row"><span id="activityCount" class="eyebrow"></span><button type="button" data-act="clearActivity" class="mini">Clear filters</button></div>'+
+ '<div id="activityRows"></div><div class="line"><b>Original Melbourne lineup</b>'+btn('past','v'+state.initialRevision,'',state.initialRevision)+'</div></div>';
+ $('#activityKind').value=activityKind;
+ $('#activitySearch').oninput=e=>{activitySearch=e.target.value;redraw()};
+ $('#activityKind').onchange=e=>{activityKind=e.target.value;redraw()};
+ redraw();
+ return;
  $('#view').innerHTML=heading('Activity','The latest 80 changes. Open an earlier release to compare it with today’s draft.')+'<div class="card">'+state.history.map(historyRow).join('')+'<div class="line"><b>Original Melbourne lineup</b>'+btn('past','v'+state.initialRevision,'',state.initialRevision)+'</div></div>';
 }
 const byId=id=>d.artists.find(a=>a.id===id);
@@ -705,6 +760,7 @@ async function action(key,v){
   page=v;render();window.scrollTo(0,0);return;
  case 'discard':if(confirm('Discard your local edits and reload the saved draft?'))await load();return;
  case 'refresh':await load();return;
+ case 'clearActivity':activitySearch='';activityKind='';activity();return;
  case 'save':
   root.inert=true;
   try{if(editing)await prepareEditor();await save()}finally{root.inert=false}
