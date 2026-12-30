@@ -3,7 +3,7 @@ import {parsePublication} from './publication.js';
 import {owners} from './owners.js';
 import {signInEmail} from './sign-in-email.js';
 import {seed,ids,initialTime,initialRevision} from './seed.js';
-import {profile,sanitise,release,Invalid,media} from '../public/admin/model.js';
+import {profile,sanitise,release,Invalid,media,artistReplyPlan} from '../public/admin/model.js';
 const site='https://showdownaus.com',project='https://tnagrhznsoieoqozeycw.supabase.co';
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 const hex=arr=>Array.from(arr,n=>n.toString(16).padStart(2,'0')).join('');
@@ -71,7 +71,8 @@ async function snapshot(db,actor){
   ps(db,'invites',Date.now())]);
  const row=s.results[0];
  return {actor,initialRevision,version:row.version,draft:JSON.parse(row.draft),published:JSON.parse(row.published),history:h.results,
-  invites:i.results.map(x=>({artist:x.artist,expires:x.expires,changed:JSON.stringify(profile(JSON.parse(row.draft).artists.find(a=>a.id===x.artist)))!==x.baseline,suggestion:x.suggestion?JSON.parse(x.suggestion):null}))};
+  invites:i.results.map(x=>({artist:x.artist,expires:x.expires,changed:JSON.stringify(profile(JSON.parse(row.draft).artists.find(a=>a.id===x.artist)))!==x.baseline,suggestion:x.suggestion?JSON.parse(x.suggestion):null,
+   ...(x.suggestion?{baseline:profile(JSON.parse(x.baseline))}:{})}))};
 }
 async function picture(db,b,owner){
  if(typeof b.jpeg!=='string'||b.jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(b.jpeg))abort(400,'Choose a JPEG portrait.');
@@ -174,8 +175,13 @@ async function admin(db,r,b,send){
   if(!inv)abort(409,'This link has already closed.');
   if(b.action==='accept'){
    if(!inv.suggestion)abort(400,'No details received.');
-   if(inv.baseline!==JSON.stringify(profile(a))&&b.acceptChanged!==true)abort(422,'The artist replied to an older profile. Confirm the comparison first.');
-   const p=profile(JSON.parse(inv.suggestion));Object.assign(a,p,{nameOK:p.name===a.name&&a.nameOK,profileOK:false,photoOK:false});
+   // An older client may still send acceptChanged. Never treat that blanket
+   // acknowledgement as choices for conflicting fields.
+   if(inv.baseline!==JSON.stringify(profile(a))&&!Object.hasOwn(b,'replyChoices'))
+    abort(422,'The artist replied to an older profile. Reload Backstage and review the field-by-field comparison.');
+   const merged=artistReplyPlan(JSON.parse(inv.baseline),a,JSON.parse(inv.suggestion)).apply(b.replyChoices);
+   if(merged.photo&&merged.photo!==a.photo)await readPhoto(db,merged.photo);
+   Object.assign(a,merged);
    d=sanitise(d);
   }
   action=(b.action==='accept'?'Applied suggestion':'Closed review link')+' · '+a.name;
