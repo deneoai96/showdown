@@ -31,7 +31,8 @@ let app=js('admin/app.js')
  .replaceAll("location.origin+'/admin/","'preview/")
 
  .replace("case 'sheet':","case 'sample':{if(confirm('Use example times and groups in this rehearsal only? Existing changes to the running order will be replaced.')){d.artists.forEach((a,i)=>{a.round=1+Math.floor(i/5);a.locked=false}); Object.assign(d,{length:15,change:3,reset:10,awards:20,welcome:10});d.artists=arrange(d).artists;mark();page='times';render();}return}case 'sheet':")
- .replace("'<div class=\"grid3\">'+metric", "'<div class=\"card row\"><div><h3>Try the full workflow</h3><p class=\"muted\">Rehearsal only. Sample slots are fictional. No messages or updates leave this file.</p></div>'+btn('sample','Try sample times','main')+'</div>'+ '<div class=\"grid3\">'+metric");
+ .replace("'<section class=\"command-grid\" aria-label=\"Backstage readiness\">'+metric", "'<div class=\"card row\"><div><h3>Try the full workflow</h3><p class=\"muted\">Rehearsal only. Sample slots are fictional. No messages or updates leave this file.</p></div>'+btn('sample','Try sample times','main')+'</div>'+ '<section class=\"command-grid\" aria-label=\"Backstage readiness\">'+metric");
+if(!app.includes("btn('sample','Try sample times','main')"))throw Error('Rehearsal sample control is missing from the dashboard.');
 const event=JSON.stringify(melbourne);
 const frames={};
 for (const section of ['lineup','screen']){
@@ -54,17 +55,24 @@ const adapter=`
 const demo=${safe(data)}, saved=[], photos={};
 saved[demo.initialRevision]=structuredClone(demo.published);
 const offlineImage=url=>photos[url.split('=')[1]];
-const fetch=async path=>Response.json(path==='/event.json'?${event}:path==='/lineup.json'?expectedPoster(demo.published):demo.published);
+const fetch=async path=>{
+ if(path.startsWith('/api/portrait?id=')){
+  const id=path.split('=')[1],url=media(id);
+  if(!demo.published.artists.some(a=>a.photo===url)||!photos[id])return new Response(null,{status:404});
+  return new Response(Uint8Array.from(atob(photos[id].split(',')[1]),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg'}});
+ }
+ return Response.json(path==='/event.json'?${event}:path==='/lineup.json'?expectedPoster(demo.published):demo.published);
+};
 const decoding=(()=>{${decoder}
  return {readPublicRelease,profileLink,site}})();
-const studio=(()=>{const {readPublicRelease,profileLink,site}=decoding;${studio.replace('image(new URL(dj.photo).pathname + new URL(dj.photo).search)','image(offlineImage(dj.photo))')}
+const studio=(()=>{const {readPublicRelease,profileLink,site}=decoding;${studio.replace('image(url.pathname + url.search)','image(offlineImage(dj.photo))')}
  return studio;})();
 const frames=${safe(frames)};
 async function api(action,b={}){
  if(action==='load')return structuredClone(demo);
  if(action==='photo')return {jpeg:photos[b.id]?.split(',')[1]};
  if(action==='upload'){
-  const id=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+  const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(b.jpeg))),x=>x.toString(16).padStart(2,'0')).join('');
   photos[id]='data:image/jpeg;base64,'+b.jpeg;return {id}
  }
  if(action==='past')return structuredClone(saved[b.revision]);
