@@ -212,11 +212,35 @@ export function calendar(artists, listing, revision, now = Date.now()) {
   return [...lines, 'END:VCALENDAR', ''].map(fold).join('\r\n');
 }
 
+// The server assigns a new revision to every publication. Compare exact,
+// validated display projections, not raw JSON, which may vary in key order
+// or carry ignored fields. Keep one comparison key in this tab only; it is
+// never persisted or rendered. An outage must not erase a known conflict.
+// Passing no projection advances the watermark for a verified hidden release
+// or whole-event mask without treating the mask as artist content.
+export function publicRevisionIdentity() {
+  let revision = -1, identity, disputed = false;
+  return (next, projection) => {
+    if (next < revision) return false;
+    if (next > revision) {
+      revision = next;
+      identity = undefined;
+      disputed = false;
+    }
+    if (projection !== undefined) {
+      const key = JSON.stringify(projection);
+      if (identity === undefined) identity = key;
+      else if (key !== identity) disputed = true;
+    }
+    return !disputed;
+  };
+}
+
 // Track only validated revisions in memory. Hiding the lineup is a release
 // of its own. Withdrawing the event can temporarily mask an unchanged release.
 // Missing values are failed reads. A null value represents an explicit removal.
-export function releaseTracker(displayed = () => null) {
-  let conflict = -1;
+export function releaseTracker() {
+  const identity = publicRevisionIdentity();
   let latest = -1, hidden = -1, eventBlocked = false;
   return (listing, feed) => {
     let next = null;
@@ -227,6 +251,7 @@ export function releaseTracker(displayed = () => null) {
     const current = next && next.revision >= latest;
     if (current) {
       latest = next.revision;
+      identity(latest);
       if (next.stage === 'hidden' && !feed.eventWithdrawn) hidden = latest;
     }
     const removed = listing === null || (next && feed.eventWithdrawn === true);
@@ -237,13 +262,10 @@ export function releaseTracker(displayed = () => null) {
       return {listing:null, release:null, status:removed ? 'withdrawn' : 'unavailable'};
     }
     if (visible) {
-      // Two timetables under one revision cannot both be authoritative.
-      // Remember only the number once the UI clears the disputed data.
-      const previous = displayed();
-      if (previous?.revision === next.revision &&
-          (previous.stage === 'times' || next.stage === 'times') &&
-          JSON.stringify(previous) !== JSON.stringify(next)) conflict = next.revision;
-      if (next.revision === conflict) return {listing, release:null, status:'unavailable'};
+      // Names, links, portraits, round assignments and times all belong to
+      // the same publication. A conflicting equal revision is unavailable
+      // until a newer one is verified, even after the UI has been cleared.
+      if (!identity(next.revision, next)) return {listing, release:null, status:'unavailable'};
       return {listing, release:next, status:'visible'};
     }
     const withheld = feed === null || (current && next.stage === 'hidden');

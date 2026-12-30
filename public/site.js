@@ -408,6 +408,7 @@
   let onlySaved = false, timer, lastShare;
   let checkingPoster = false, recheckPoster = false;
   let release = 0, hiddenRevision = -1, generation = 0, interval, initial = true;
+  const identity = publicRevisionIdentity();
   const normalise = text => text.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu,'');
   const name = item => item.querySelector('.dj-name').textContent;
@@ -576,6 +577,7 @@
     if (data.published===false && data.artists.length===0) {
       hiddenRevision=Math.max(hiddenRevision,data.revision);
       release=Math.max(release,data.revision);
+      identity(release);
       return clear('The lineup isn’t public right now. Check back here for updates.',false);
     }
     if (data.published!==true || data.revision<1 || data.revision<release || data.revision<=hiddenRevision || data.artists.length!==25) throw Error();
@@ -593,11 +595,23 @@
         if(typeof url==='string')destinations.set(url,(destinations.get(url)||0)+1);
       }
     }
+    // Compare the exact rendered poster projection. Invalid, reserved and
+    // ambiguous outbound links are excluded by the same rules used to render.
+    const cards=data.artists.map(artist=>{
+      const card={id:artist.id,display_name:artist.display_name};
+      for (const [field,pattern] of Object.entries(profiles)) {
+        const url=artist[field];
+        const match=typeof url==='string' && pattern.exec(url);
+        if (match && !reserved.has(match[1]) && destinations.get(url)===1) card[field]=url;
+      }
+      return card;
+    });
+    if (!identity(data.revision,cards)) throw Error('Conflicting lineup revision');
     if (release===data.revision && items.length) return;
     release=data.revision;
     const fragment=document.createDocumentFragment();
     known.clear();
-    items=data.artists.map(artist=>{
+    items=cards.map(artist=>{
       const {id,display_name:text}=artist;
       const item=find('#dj-template').content.firstElementChild.cloneNode(true);
       item.id='dj-'+id;
@@ -609,8 +623,7 @@
         const key=platform.toLowerCase();
         const anchor=item.querySelector('.dj-profile.'+key);
         const field=key+'_url', url=artist[field];
-        const match=typeof url==='string' && profiles[field].exec(url);
-        if (!match || reserved.has(match[1]) || destinations.get(url)!==1) {
+        if (!url) {
           anchor.remove();
           continue;
         }
