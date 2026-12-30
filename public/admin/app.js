@@ -1,6 +1,6 @@
 import {planRestore} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
-import {linkReview,verifyPublicFeeds} from './release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds} from './release-review.js';
 import {trackPermissions} from './permissions.js';
 import {bulkPlan} from './bulk.js';
 import {draftPlan} from './recovery.js';
@@ -23,6 +23,7 @@ const review=new URLSearchParams(location.hash.slice(1)).get('review');
 if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
+let releaseApproval=null;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 const cache=new Map();
@@ -548,8 +549,14 @@ function preview(pub){
  (a.photo?'<img loading="lazy" width="140" alt="Approved portrait" data-picture="'+a.photo.split('=')[1]+'">':'')+
  Object.entries(labels).filter(([k])=>a[k]&&k!=='name').map(([k,l])=>'<div><span class="tag">'+l+'</span><p>'+esc(a[k])+'</p></div>').join('')+(!a.bio&&!a.genres&&!a.photo?'<p>Artist card · no bio or image</p>':'')+'</div></details>').join('');
 }
-function portraits(){
- all('[data-picture]').forEach(async el=>{const id=el.dataset.picture;try{const jpeg=cache.get(id)||(await api('photo',{id})).jpeg;cache.set(id,jpeg);el.src='data:image/jpeg;base64,'+jpeg}catch{el.alt='Image preview unavailable'}});
+function portraits(scope=document){
+ scope.querySelectorAll('[data-picture]').forEach(async el=>{
+  if(el.hasAttribute('src')||el.dataset.loading)return;
+  el.dataset.loading='true';
+  const id=el.dataset.picture;
+  try{const jpeg=cache.get(id)||(await api('photo',{id})).jpeg;if(!jpeg)throw Error('No portrait');cache.set(id,jpeg);el.src='data:image/jpeg;base64,'+jpeg}
+  catch{el.alt='Image preview unavailable'}finally{delete el.dataset.loading}
+ });
 }
 function groupPicker(){
  if(stage!=='rounds')return '';
@@ -573,6 +580,50 @@ function reviewLinks(plan,final=false){
  if(!final)return '<details class="mt link-details"><summary>'+title+'</summary>'+list+'</details>';
  return '<section class="stack tight"><div>'+title+'</div>'+list+
   (plan.confirm?check('I reviewed the public links being removed or replaced.','approveLinks',false):'')+'</section>';
+}
+
+function reviewProfilesForRelease(plan,final=false){
+ if(!plan.artists.length)return '';
+ if(plan.withdrawal)return '<p class="warn">Withdrawing the lineup hides public profile details and portraits.</p>';
+ const counts=[plan.removed+' removed',plan.replaced+' replaced',plan.added+' added'].join(' \u00b7 ');
+ const label=k=>k==='photo'?'Portrait':labels[k];
+ const value=(k,v,side,name)=>{
+  if(!v)return 'Not public';
+  if(k!=='photo')return '<bdi>'+esc(v)+'</bdi>';
+  const id=/^https:\/\/showdownaus\.com\/api\/portrait\?id=([a-f0-9]{64})$/.exec(v)?.[1];
+  return id?'<img data-review-picture="'+id+'" alt="'+esc(side+' portrait for '+name)+'" width="120" height="120" style="display:block;max-width:100%;height:auto">':
+   'Portrait preview unavailable';
+ };
+ const rows=plan.artists.map(a=>'<li class="tile profile-change"><details class="link-details" data-profile-review><summary><b>'+esc(a.name)+'</b> \u00b7 '+a.changes.length+' changed field'+(a.changes.length===1?'':'s')+'</summary>'+
+  a.changes.map(({field,from,to})=>'<p><b>'+esc(label(field))+'</b> \u00b7 '+(!to?'Removed':from?'Replaced':'Added')+'</p>'+
+   '<div class="bulk-diff"><span><small>Public now</small>'+value(field,from,'Current',a.name)+'</span>'+
+   '<span><small>After release</small>'+value(field,to,'Proposed',a.name)+'</span></div>').join('')+'</details></li>').join('');
+ const title='<b class="'+(plan.confirm?'warn':'accent')+'">Artist profile details</b> <span>'+counts+' \u00b7 '+plan.artists.length+' artist'+(plan.artists.length===1?'':'s')+'</span>';
+ const list='<p class="muted">Expand a card to compare public text and portraits. Links are reviewed separately.</p><ul class="bulk-list link-list">'+rows+'</ul>';
+ if(!final)return '<details class="mt link-details"><summary>'+title+'</summary>'+list+'</details>';
+ return '<section class="stack tight"><div>'+title+'</div>'+list+
+  (plan.confirm?check('I reviewed the public profile details and portraits being removed or replaced.','approveProfiles',false):'')+'</section>';
+}
+
+function mountProfileReview(scope){
+ scope.querySelectorAll('[data-profile-review]').forEach(details=>{
+  details.addEventListener('toggle',()=>{
+   if(!details.open)return;
+   details.querySelectorAll('[data-review-picture]').forEach(img=>{
+    img.dataset.picture=img.dataset.reviewPicture;delete img.dataset.reviewPicture;
+   });
+   portraits(details);
+  });
+ });
+}
+
+function withheldReview(plan){
+ if(!plan.artists.length)return '';
+ const counts=[plan.profiles?plan.profiles+' artist'+(plan.profiles===1?' has':'s have')+' profile details held by approval':'',
+  plan.portraits?plan.portraits+' portrait'+(plan.portraits===1?' is':'s are')+' held by approval':''].filter(Boolean);
+ return '<details class="mt link-details"><summary><b class="warn">Not included in this release</b> \u00b7 '+plan.artists.length+' artist'+(plan.artists.length===1?'':'s')+'</summary>'+
+  '<p>'+esc(counts.join('. '))+'. These private draft values will not appear in the public preview. Portraits require both profile and image approval.</p>'+
+  '<ul class="bulk-list link-list">'+plan.artists.map(a=>'<li class="tile"><b>'+esc(a.name)+'</b> \u00b7 '+[a.profile?'Profile details held':'',a.portrait?'Portrait held':''].filter(Boolean).join(' / ')+'</li>').join('')+'</ul></details>';
 }
 
 async function checkFeeds(saved=false){
@@ -608,9 +659,12 @@ function publicationCheck(){
  let next;try{next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection())}catch(e){out.textContent=e.message;return}
  const changes=diff(next,state.published);
  out.innerHTML='<div class="row"><b>'+changes.length+' changes to review</b>'+(dirty?btn('save','Save draft first','main'):changes.length?btn('confirmRelease',stage==='hidden'?'Withdraw lineup':'Review release',stage==='hidden'?'danger':'main'):'<span class="pill">Up to date</span>')+'</div>'+
+ withheldReview(withheldProfiles(d,stage))+
  reviewLinks(linkReview(state.published,next))+
+ reviewProfilesForRelease(profileReview(state.published,next))+
  (changes.length?'<details class="mt"><summary>Compare with public version</summary><p class="mt">'+changes.map(esc).join('<br>')+'</p></details>':'');
- list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits();
+ mountProfileReview(out);
+ list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits(list);
 }
 async function published(){
  await write('publish',{stage,releasedRounds:selection()});pop.close();render();
@@ -1084,19 +1138,27 @@ async function action(key,v){
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
   const changes=diff(next,state.published);
+  releaseApproval={source:d,version:state.version,preview:JSON.stringify({...next,publishedAt:''})};
   modal('Check release '+next.revision,'<p>'+(stage==='hidden'?'Withdraw the public lineup and artist cards?':'Release '+stageTitle(next).toLowerCase()+' to the website, supported apps and venue screen?')+
-   ' No messages will be sent.</p>'+reviewLinks(linkReview(state.published,next),true)+
+   ' No messages will be sent.</p>'+withheldReview(withheldProfiles(d,stage))+
+   reviewLinks(linkReview(state.published,next),true)+reviewProfilesForRelease(profileReview(state.published,next),true)+
    '<div class="scroll tile" tabindex="0" role="region" aria-label="All release changes">'+changes.map(esc).join('<br>')+'</div>'+
    check('I checked the public details and release permissions.','approveRelease',false)+
    btn('publish',stage==='hidden'?'Confirm withdrawal':'Publish now',stage==='hidden'?'danger':'main'));
-  pop.scrollTop=0;return;
+  mountProfileReview(pop);pop.scrollTop=0;return;
  }
  case 'publish':{
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
+  if(releaseApproval?.source!==d||releaseApproval.version!==state.version||
+     releaseApproval.preview!==JSON.stringify({...next,publishedAt:''}))throw Error('Release changed. Close and review the latest release.');
   const links=$('[name=approveLinks]'),permissions=$('[name=approveRelease]');
   if(linkReview(state.published,next).confirm&&!links?.checked){
    links?.focus();throw Error('Review the public links first.');
+  }
+  const profiles=$('[name=approveProfiles]');
+  if(profileReview(state.published,next).confirm&&!profiles?.checked){
+   profiles?.focus();throw Error('Review the public profile details and portraits first.');
   }
   if(!permissions?.checked){permissions?.focus();throw Error('Confirm the public preview first.')}
   await published();return;
@@ -1135,7 +1197,7 @@ document.addEventListener('click',async e=>{
  }finally{busy=false;b.disabled=false}
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}

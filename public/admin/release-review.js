@@ -21,6 +21,49 @@ export function linkReview(live,next){
  return {rows,removed,replaced,added,withdrawal,confirm:!withdrawal&&(removed+replaced>0)};
 }
 
+// Only content present in the public projections is eligible for comparison.
+// Names on new/removed cards are already covered by the roster/stage review;
+// name corrections on retained IDs need an explicit before/after review.
+const profileFields=['name','city','genres','listen','bio','photo','credit'];
+export function profileReview(live,next){
+ const old=new Map(live.artists.map(a=>[a.id,a]));
+ const planned=new Map(next.artists.map(a=>[a.id,a]));
+ let added=0,replaced=0,removed=0;
+ const artists=[];
+ for(const id of new Set([...old.keys(),...planned.keys()])){
+  const before=old.get(id),after=planned.get(id),changes=[];
+  for(const field of profileFields){
+   if(field==='name'&&(!before||!after))continue;
+   const from=before?.[field]||'',to=after?.[field]||'';
+   if(from===to)continue;
+   if(!from)added++;
+   else if(!to)removed++;
+   else replaced++;
+   changes.push({field,from,to});
+  }
+  if(changes.length)artists.push({id,name:after?.name||before.name,changes});
+ }
+ const withdrawal=next.stage==='hidden';
+ return {artists,added,replaced,removed,withdrawal,confirm:!withdrawal&&(removed+replaced>0)};
+}
+
+// Report approval gaps without copying private values, reviewer notes or links
+// into the result. A name-only lineup is still legal when these fields are held.
+export function withheldProfiles(draft,stage){
+ if(stage==='hidden')return {artists:[],profiles:0,portraits:0};
+ const fields=['city','genres','listen','bio',...destinations];
+ const artists=[];
+ let profiles=0,portraits=0;
+ for(const a of draft.artists){
+  const profile=!a.profileOK&&fields.some(k=>!!a[k]);
+  const portrait=!!a.photo&&(!a.profileOK||!a.photoOK);
+  if(profile)profiles++;
+  if(portrait)portraits++;
+  if(profile||portrait)artists.push({id:a.id,name:a.name,profile,portrait});
+ }
+ return {artists,profiles,portraits};
+}
+
 // The poster follows the original roster order. The guide can be sorted by
 // name or time. Compare poster entries by stable ID, including missing links.
 export function expectedPoster(pub){
