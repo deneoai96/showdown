@@ -47,3 +47,43 @@ export function planRestore(draft,raw,revision){
  }
  return {next,changes,permissions,locks,cleared};
 }
+
+// Copy only explicit profile choices from a validated public revision. Never
+// restore an artist's identity, private fields, schedule or unrelated approvals.
+export function planProfileRestore(draft,raw,revision){
+ const original=sanitise(draft),historical=planRestore(original,raw,revision);
+ if(!historical)return null;
+ const past=new Map(historical.next.artists.map(a=>[a.id,a]));
+ const keys=[...Object.keys(fields).filter(k=>k!=='name'&&k!=='credit'),'portrait'];
+ const value=(a,key)=>key==='portrait'?{photo:a.photo,credit:a.credit}:a[key];
+ const rows=original.artists.map(a=>({id:a.id,name:a.name,changes:keys.map(key=>({
+  key,from:value(a,key),to:value(past.get(a.id),key)
+ })).filter(c=>JSON.stringify(c.from)!==JSON.stringify(c.to))})).filter(r=>r.changes.length);
+ const choicesById=new Map(rows.flatMap(r=>r.changes.map(c=>[r.id+':'+c.key,c])));
+ function apply(choices){
+  if(!Array.isArray(choices)||!choices.length||choices.length>choicesById.size)throw Error('Select at least one changed profile field.');
+  const next=structuredClone(original),artists=new Set(),seen=new Set();
+  const byId=new Map(next.artists.map(a=>[a.id,a]));
+  let cleared=0,profileApprovals=0,photoApprovals=0;
+  for(const choice of choices){
+   if(!choice||typeof choice!=='object'||Object.keys(choice).length!==2||!Object.hasOwn(choice,'id')||!Object.hasOwn(choice,'key')||typeof choice.id!=='string'||typeof choice.key!=='string')throw Error('Check the profile restore selections.');
+   const {id,key}=choice,token=id+':'+key,c=choicesById.get(token);
+   if(!c||seen.has(token))throw Error('Check the profile restore selections.');
+   seen.add(token);artists.add(id);
+   const a=byId.get(id);
+   if(a.profileOK)profileApprovals++;
+   a.profileOK=false;
+   if(key==='portrait'){
+    if(a.photoOK)photoApprovals++;
+    a.photoOK=false;
+    Object.assign(a,c.to);
+    if(!c.to.photo&&!c.to.credit)cleared++;
+   }else{
+    a[key]=c.to;
+    if(!c.to)cleared++;
+   }
+  }
+  return {next:sanitise(next),artists:artists.size,fields:seen.size,cleared,profileApprovals,photoApprovals};
+ }
+ return {rows,apply};
+}
