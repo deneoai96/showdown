@@ -2,6 +2,7 @@ import {resolveNs} from 'node:dns/promises';
 import {readFile,readdir} from 'node:fs/promises';
 import {isDeepStrictEqual} from 'node:util';
 import {homepageScript} from './homepage.mjs';
+import {adminBundle} from './admin-bundle.mjs';
 import {release} from '../public/admin/model.js';
 import {initialRevision,initialTime,seed} from '../backstage/seed.js';
 
@@ -51,6 +52,18 @@ export async function verifyLaunchFiles(check,host){
      !denied.headers.get('cache-control')?.includes('no-store')||
      !isDeepStrictEqual(await denied.json(),{error:'Use the official SHOWDOWN website.'}))
     throw Error('Unexpected unauthenticated Backstage response');
+  const bundle=await adminBundle();
+  const page=await check('/admin/',host);
+  if(!page.headers.get('content-type')?.includes('text/html')||
+     normal(await page.text())!==bundle.html)
+    throw Error('Backstage entry does not match the versioned module graph of this checkout');
+  const pinned=Object.entries(bundle.files);
+  for(let i=0;i<pinned.length;i+=4){
+    await Promise.all(pinned.slice(i,i+4).map(async ([file,content])=>{
+      const path=bundle.base+file;
+      await verifyAsset(path,await check(path,host),content);
+    }));
+  }
   const files=['site.css','site.js','bookmarks.js'];
   for(const folder of ['admin','lineup','screen']){
     const names=await readdir(new URL(folder+'/',source));

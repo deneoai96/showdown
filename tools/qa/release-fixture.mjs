@@ -25,7 +25,7 @@ global.fetch=async (url,options={})=>{
    const serve=p==='/directions'?directions:p==='/tickets'?tickets:p==='/event.json'?snapshot:download;
    return serve({request,env,fetch:async()=>Response.json(visible?[event]:[])});
  }
- const type=p.startsWith('/assets/')?'image/png':p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':'text/plain';
+ const type=p.startsWith('/assets/')?'image/png':p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':p.endsWith('/')||p.endsWith('.html')?'text/html':'text/plain';
  return new Response(await readFile('dist'+p+(p.endsWith('/')?'index.html':'')),{headers:{'content-type':type}});
 };
 await import('../../scripts/check-live.mjs');
