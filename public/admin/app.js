@@ -227,7 +227,7 @@ function profileForm(a,artist=false){
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
  (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+btn('submitArtist','Send for organiser review','main'):
  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for profile and spotlight use','photoOK',a.photoOK)+
- '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+btn('apply','Apply to draft','main'))+
+ '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+btn('apply','Apply to draft','main'))+
  '</form><div class="stack"><div class="preview" id="artistPreview"></div><div id="follow"></div></div></div>';
 }
 function drawPreview(){
@@ -491,7 +491,7 @@ function times(){
 }
 function sheet(){
  const sheet=document.createElement('div');sheet.id='printsheet';sheet.innerHTML='<h2>SHOWDOWN / Crew only</h2><p>Melbourne · Jan 23–24 · Draft '+state.version+(dirty?' + unsaved':'')+' · Printed '+when(Date.now())+'</p>'+
- d.artists.slice().sort((a,b)=>(a.start??999)-(b.start??999)).map(a=>'<div class="line"><strong>'+stamp(a.start)+' to '+stamp(a.end)+'</strong><b>R'+(a.round||'?')+' · '+esc(a.name)+'</b><span>'+esc(a.notes)+'</span></div>').join('');
+ d.artists.slice().sort((a,b)=>(a.start??999)-(b.start??999)).map(a=>'<div class="line"><strong>'+stamp(a.start)+' to '+stamp(a.end)+'</strong><b>R'+(a.round||'?')+' · '+esc(a.name)+'</b><span>'+esc(crewNotes(a.notes))+'</span></div>').join('');
  document.body.append(sheet);window.print();sheet.remove();
 }
 const publicTime=t=>t?stamp((Date.parse(t)-Date.parse('2027-01-23T06:00:00Z'))/60000):'';
@@ -622,6 +622,78 @@ function restore(){
  notice('Earlier release copied to this tab. Check approvals before saving.');
 }
 function cleanOnly(){if(dirty)throw Error('Save or discard your current draft first.')}
+// Imported sources stay in owner notes, outside artist reviews and crew sheets.
+const sourceBlock=/\[Profile files\]([\s\S]*?)(?:\[\/Profile files\]|$)/gi;
+function crewNotes(notes){
+ const remaining=notes.replace(sourceBlock,'').trim();
+ // A damaged opening tag must not expose private links on the printed run sheet.
+ return /profile files|\b(?:drive\.google\.com|bit\.ly|1drv\.ms)\//i.test(remaining)?'':remaining;
+}
+function profileFiles(notes){
+ const links=[];
+ for(const [,block] of notes.matchAll(sourceBlock)){
+  for(const match of block.matchAll(/https:\/\/[^\s<>\\]+/g)){
+   let url;try{url=new URL(match[0])}catch{continue}
+   if(url.username||url.password||url.port||!['drive.google.com','bit.ly','1drv.ms'].includes(url.hostname))continue;
+   const prefix=block.slice(0,match.index).split('|').pop().trim();
+   const label=/^[a-z ]{1,40}$/i.test(prefix)?prefix:'File '+(links.length+1);
+   links.push('<a class="btn" target="_blank" rel="noopener noreferrer" href="'+esc(url.href)+'">'+esc(label)+' · '+esc(url.hostname)+'</a>');
+  }
+ }
+ return links.length?'<div><h4>Private artist files</h4><div class="buttons">'+links.join('')+'</div></div>':'';
+}
+function profilePlan(source,data){
+ const keys=['bio','genres','city','website'],allowed=['id','name','notes',...keys];
+ if(data?.format!=='showdown-profiles-v1'||Object.keys(data).length!==2||!Array.isArray(data.artists)||
+    !data.artists.length||data.artists.length>25)throw Error('Choose a SHOWDOWN profile file with 1 to 25 artists.');
+ const draft=structuredClone(source),seen=new Set(),changes=[],unchanged=[],skipped=[];
+ for(const [index,row] of data.artists.entries()){
+  const line=index+1,fail=message=>{throw Error('Row '+line+' · '+message)};
+  const a=draft.artists.find(x=>x.id===row?.id);
+  if(!a||a.name!==row.name)fail('The artist ID and name must match this draft exactly.');
+  if(seen.has(a.id))fail('Repeated artist.');
+  seen.add(a.id);
+  for(const [key,value] of Object.entries(row)){
+   if(!allowed.includes(key)||typeof value!=='string'||/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(value))
+    fail('Use only the supported single-line text fields.');
+  }
+  let normal;
+  try{normal=profile(row)}catch(error){fail(error.message)}
+  const edits=[];
+  for(const key of keys){
+   const to=normal[key];
+   if(!to||to===a[key])continue;
+   if(key==='website'?/(^|\.)(drive\.google\.com|docs\.google\.com|forms\.gle|dropbox\.com|1drv\.ms|bit\.ly|onedrive\.live\.com|sharepoint\.com)$/.test(new URL(to).hostname.replace(/\.$/,'')):
+      /https?:\/\/|[^\s@]+@[^\s@]+\./i.test(to))fail('Keep file links and contact details in private notes.');
+   if(a[key]){skipped.push(a.name+' · '+labels[key]+' already filled');continue}
+   edits.push({key,from:a[key],to});a[key]=to;
+  }
+  const reset=edits.length>0&&a.profileOK;
+  if(edits.length)a.profileOK=false;
+  const note=row.notes?.normalize('NFC').trim();
+  if(note){
+   if(note.length>500||/\[\/?Profile files\]/i.test(note))fail('Check the internal note.');
+   const block='[Profile files] '+note+' [/Profile files]';
+   if(!a.notes.includes(block)){
+    const to=[a.notes,block].filter(Boolean).join(' ');
+    if(to.length>500)skipped.push(a.name+' · notes would exceed 500 characters');
+    else{edits.push({key:'notes',from:a.notes,to});a.notes=to}
+   }
+  }
+  if(edits.length)changes.push({line,id:a.id,name:a.name,fields:edits,reset});
+  else unchanged.push({line,name:a.name});
+ }
+ if(changes.length)sanitise(draft);
+ return {draft:changes.length?draft:null,changes,unchanged,skipped,errors:[]};
+}
+async function reviewProfiles(){
+ const input=$('#profiles'),file=input.files[0],source=d;
+ if(!file||file.size>256*1024)throw Error('Select a profile JSON file up to 256 KB.');
+ let data;
+ try{data=JSON.parse(await file.text())}catch{throw Error('Cannot read this JSON file. Check its format.')}
+ if(!pop.open||!input.isConnected||source!==d||input.files[0]!==file)return;
+ reviewBulk(profilePlan(source,data));
+}
 let bulkReview=null;
 function paste(text='',line){
  bulkReview=null;
@@ -630,7 +702,10 @@ function paste(text='',line){
   '<ol class="bulk-columns"><li>Artist name</li><li>City</li><li>Genres</li><li>Round 1 to 5</li></ol>'+
   '<label for="paste">Spreadsheet rows</label><textarea id="paste" rows="8" aria-describedby="pasteHelp" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>'+
   '<p class="muted">Preview changes before applying them to this tab. Nothing is saved or published here.</p>'+
-  btn('import','Preview changes','main'));
+  btn('import','Preview changes','main')+
+  '<h3 class="mt">Artist profile file</h3><p id="profileHelp">Fill blank bios, genres, cities and websites. Private file references append to organiser notes. Your file stays in this browser during review.</p>'+
+  '<label>SHOWDOWN profile JSON<input type="file" id="profiles" accept=".json,application/json" aria-describedby="profileHelp"></label>'+
+  btn('previewProfiles','Preview artist profiles'));
  const area=$('#paste');
  area.value=text;
  pop.scrollTop=0;
@@ -644,7 +719,7 @@ function paste(text='',line){
 }
 function bulkCard(row){
  const fields=row.fields.map(({key,from,to})=>{
-  const label=key==='round'?'Round':key==='city'?'City':'Genres';
+  const label=key==='round'?'Round':key==='city'?'City':key==='genres'?'Genres':key==='notes'?'Organiser notes':labels[key];
   return '<div><b>'+label+'</b><div class="bulk-diff"><span><small>Before</small>'+esc(from??'')+
    (!from?'Blank':'')+'</span><span><small>After</small>'+esc(to)+'</span></div></div>';
  }).join('');
@@ -652,14 +727,15 @@ function bulkCard(row){
   (row.reset?'<p class="warn">Profile approval will be cleared.</p>':'')+
   (row.slot?'<p class="warn">Clears '+esc(stamp(row.slot.start))+' to '+esc(stamp(row.slot.end))+' \u00b7 Melbourne time</p>':'')+'</li>';
 }
-function reviewBulk(){
+function reviewBulk(imported){
  const text=$('#paste').value;
- const plan=bulkPlan(d,text);
- const {changes,unchanged,errors}=plan;
+ const plan=imported||bulkPlan(d,text);
+ const {changes,unchanged,errors,skipped=[]}=plan;
+ const kept=skipped.length?'<div class="tile"><h3>Skipped fields</h3><ul>'+skipped.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul></div>':'';
  const slots=changes.filter(row=>row.slot).length;
  const resets=changes.filter(row=>row.reset).length;
  bulkReview={text,plan,source:d};
- const edit=btn('editBulk','Edit rows');
+ const edit=btn('editBulk',imported?'Back to files':'Edit rows');
  const same=unchanged.length?'<details class="bulk-same"><summary>Unchanged \u00b7 '+unchanged.length+'</summary><ul>'+
   unchanged.map(row=>'<li>Row '+row.line+' \u00b7 '+esc(row.name)+'</li>').join('')+'</ul></details>':'';
  if(errors.length){
@@ -667,12 +743,13 @@ function reviewBulk(){
    '<ul class="bulk-list">'+errors.map(e=>'<li class="tile">'+(e.line?btn('fixRow','Edit row '+e.line,'',e.line):'')+
     '<p>'+esc(e.message)+'</p></li>').join('')+'</ul>'+edit);
  }else if(!changes.length){
-  modal('No changes','<p>The pasted values match this draft. Approvals and set times are unchanged.</p>'+same+edit);
+  modal('No changes',(imported?'<p>No empty fields to fill.</p>':'<p>The pasted values match this draft. Approvals and set times are unchanged.</p>')+kept+same+edit);
  }else{
   modal('Review bulk update',
    '<div class="bulk-counts"><span><strong>'+changes.length+'</strong> Artists changing</span><span><strong>'+resets+'</strong> Approvals cleared</span>'+
     '<span><strong>'+slots+'</strong> Slots cleared</span></div>'+
-   '<p>Changes stay in this tab until you save the draft.</p>'+same+
+   '<p>Changes stay in this tab until you save the draft.</p>'+kept+
+   (resets?'<p class="warn">Reapprove changed profiles before publishing or their links and photos will disappear from the next release.</p>':'')+same+
    '<ol class="bulk-list">'+changes.map(bulkCard).join('')+'</ol>'+
    (slots?'<label class="check warn"><input id="confirmClears" required type="checkbox">I understand that moving rounds clears the set times shown above.</label>':'')+
    '<div class="buttons">'+edit+btn('applyBulk','Apply to draft','main')+'</div>');
@@ -803,6 +880,7 @@ async function action(key,v){
  case 'apply':await prepareEditor();applyEditor();render();notice(dirty?'Working draft updated. Save when ready.':'No changes to save.');return;
  case 'paste':paste();return;
  case 'import':reviewBulk();return;
+ case 'previewProfiles':await reviewProfiles();return;
  case 'editBulk':paste(bulkReview.text);return;
  case 'fixRow':paste(bulkReview.text,+v);return;
  case 'applyBulk':applyBulk();return;
