@@ -203,7 +203,7 @@ function activity(){
 }
 const byId=id=>d.artists.find(a=>a.id===id);
 function artists(){
- $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.',btn('paste','Bulk update'))+
+ $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.','<div class="buttons">'+btn('portraitBatch','Import portraits')+btn('paste','Bulk update')+'</div>')+
  '<div class="card stack tight"><label>Find an artist<input id="find" type="search" value="'+esc(search)+'" placeholder="Name, city, sound or profile" aria-controls="roster"></label>'+
  '<div class="buttons"><label class="grow">Owner'+select('ownerQueue',ownerQueues,ownerQueue,'aria-controls="roster"')+'</label><label class="grow">Status'+select('filter',reviewQueues,filter,'aria-controls="roster"')+'</label></div>'+
  '<div class="row"><span id="rosterCount" class="eyebrow" role="status"></span>'+btn('clearArtists','Clear filters','mini')+'</div><div id="roster"></div></div>';
@@ -804,6 +804,107 @@ function applyBulk(){
  $('[data-act=paste]')?.focus({preventScroll:true});
  notice(changes.length+' artist'+(changes.length===1?'':'s')+' updated in this tab. '+(dirty?'Save draft when ready.':'Matches the saved draft.'));
 }
+let portraitReview=null,portraitUploading=false,portraitDialog=false;
+const portraitSkip=(a,invites,published=state.published)=>a.photo?'Already has a portrait':a.credit?'Has an image credit to review':
+ published?.artists?.some(p=>p.id===a.id&&p.photo)?'Has a published portrait to review':
+ invites.some(i=>i.artist===a.id)?'Has an open artist review or reply':'';
+function choosePortraitBatch(){
+ portraitReview=null;portraitDialog=true;
+ modal('Import portraits','<p>Select up to 25 JPEG, PNG or WebP files. Use the exact artist name or artist ID as the filename, with an image extension.</p>'+
+  '<p class="muted">Only empty portraits with no existing credit or open artist review are eligible. Preview the square crop before uploading. The images stay private and need approval before publication.</p>'+
+  '<label>Artist image files<input id="portraitFiles" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>'+
+  btn('previewPortraitBatch','Preview portraits','main')+
+  '<details><summary>Artist names and file IDs</summary><ul>'+d.artists.map(a=>'<li><b>'+esc(a.name)+'</b> · <small>'+esc(a.id)+'</small></li>').join('')+'</ul></details>');
+ pop.scrollTop=0;$('#portraitFiles').focus();
+}
+function portraitSkipped(rows){
+ return rows.length?'<div class="tile"><h3>Skipped images</h3><ul>'+rows.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ul></div>':'';
+}
+async function previewPortraitBatch(){
+ const input=$('#portraitFiles'),files=[...input.files],source=d,version=state.version,snapshot=JSON.stringify(d);
+ const active=()=>pop.open&&input.isConnected&&d===source&&state.version===version&&
+  input.files.length===files.length&&files.every((f,i)=>input.files[i]===f);
+ if(!files.length||files.length>25||files.reduce((n,f)=>n+f.size,0)>100*1024*1024)
+  throw Error('Choose 1 to 25 images, up to 100 MB total.');
+ const key=s=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
+ const matched=[],seen=new Set(),skipped=[],rows=[],hashes=new Set();
+ for(const file of files){
+  const base=file.name.replace(/\.(?:jpe?g|png|webp)$/i,'');
+  const found=base===file.name?[]:source.artists.filter(a=>a.id===base||key(a.name)===key(base));
+  if(found.length!==1)throw Error('Cannot match '+file.name+' to one artist. Check the filename.');
+  const a=found[0];
+  if(seen.has(a.id))throw Error('Choose only one image for '+a.name+'.');
+  seen.add(a.id);
+  const reason=portraitSkip(a,state.invites);
+  if(reason)skipped.push(a.name+' · '+reason);
+  else matched.push({a,file});
+ }
+ for(const {a,file} of matched){
+  if(!active())return;
+  notice('Preparing '+(rows.length+1)+' of '+matched.length+' local previews…');
+  let jpeg;
+  try{jpeg=await convert(file)}catch{throw Error('Could not prepare '+file.name+'. Choose a valid JPEG, PNG or WebP under 12 MB.')}
+  if(!active())return;
+  const bytes=new TextEncoder().encode(jpeg);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+  if(hashes.has(hash)||source.artists.some(other=>other.photo===hash))
+   throw Error('This portrait is repeated or already attached to an artist. Check '+file.name+'.');
+  hashes.add(hash);rows.push({id:a.id,name:a.name,file:file.name,jpeg,hash});
+ }
+ if(!active()||snapshot!==JSON.stringify(d))return;
+ portraitReview={source,version,snapshot,rows,skipped};
+ modal('Review portrait matches',
+  '<p>'+rows.length+' image'+(rows.length===1?'':'s')+' ready for private upload. Check the artist and crop, and deselect any you want to leave out.</p>'+
+  portraitSkipped(skipped)+
+  '<ul class="bulk-list">'+rows.map(r=>'<li class="tile stack tight"><div class="portrait-sample"><img src="data:image/jpeg;base64,'+r.jpeg+'" alt="Square portrait preview for '+esc(r.name)+'" width="140" height="140">'+
+   '<div><h3>'+esc(r.name)+'</h3><small>'+esc(r.file)+'</small></div></div>'+
+   '<label class="check"><input data-portrait-choice type="checkbox" value="'+esc(r.id)+'" checked>Include '+esc(r.name)+'</label></li>').join('')+'</ul>'+
+  (rows.length?'<p class="warn">Uploads fill this tab’s draft and clear the profile and image approvals. Check credit and permissions on each card before publishing. Save draft separately to keep the assignment.</p>':'')+
+  '<div class="buttons">'+btn('portraitBatch','Choose other files')+(rows.length?btn('applyPortraitBatch','Upload selected to draft','main'):'')+'</div>');
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+async function applyPortraitBatch(){
+ const plan=portraitReview;
+ if(!plan||plan.source!==d||plan.version!==state.version||plan.snapshot!==JSON.stringify(d))
+  throw Error('Draft changed. Preview the portrait files again.');
+ const chosen=new Set(all('[data-portrait-choice]:checked').map(el=>el.value));
+ const rows=plan.rows.filter(r=>chosen.has(r.id));
+ if(!rows.length)throw Error('Select at least one portrait to upload.');
+ portraitUploading=true;
+ const controls=all('#pop button,#pop input');
+ controls.forEach(el=>{el.disabled=true});
+ const done=[],skipped=[...plan.skipped],remaining=[];
+ let failure='';
+ try{
+  const latest=await api('load');
+  if(latest.actor!==state.actor||latest.version!==plan.version)
+   throw Error('Another owner changed the saved draft. Keep your edits, refresh or compare the saved version, then preview again.');
+  for(const r of rows){
+   const reason=portraitSkip(byId(r.id),latest.invites,latest.published);
+   if(reason){skipped.push(r.name+' · '+reason);continue}
+   $('#modalmsg').textContent='Uploading '+(done.length+1)+' · '+r.name;
+   const {id}=await api('upload',{jpeg:r.jpeg});
+   if(!/^[a-f0-9]{64}$/.test(id)||d.artists.some(a=>a.id!==r.id&&a.photo===id))
+    throw Error('The service returned an invalid or repeated portrait. Stop and review.');
+   const copy=structuredClone(d),a=copy.artists.find(a=>a.id===r.id);
+   a.photo=id;a.profileOK=false;a.photoOK=false;
+   d=sanitise(copy);cache.set(id,r.jpeg);mark();done.push(r.name);
+  }
+ }catch(ex){
+  failure=ex.status===401?'Sign in again before saving or retrying the remaining images.':ex.message||'An upload failed. Review the remaining images.';
+  for(const row of rows)if(!byId(row.id).photo&&!skipped.some(s=>s.startsWith(row.name+' · ')))remaining.push(row.name);
+ }finally{portraitUploading=false;portraitReview=null}
+ render();
+ modal('Private portrait upload result',
+  '<p>'+done.length+' portrait'+(done.length===1?'':'s')+' added to this tab. No draft save or publication was performed.</p>'+
+  (failure?'<p class="warn" role="alert">'+esc(failure)+'</p>':'')+
+  (done.length?'<div class="tile"><h3>Added to draft</h3><ul>'+done.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></div><p>Review credit and the profile and image permissions on each card. Save draft when ready.</p>':'')+
+  portraitSkipped(skipped)+
+  (remaining.length?'<div class="tile"><h3>Not uploaded</h3><ul>'+remaining.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></div>':'')+
+  (failure?'<p class="muted">You can reopen the importer after resolving the error. Previously added portraits will be protected.</p>':'')+
+  btn('close','Return to artist queue','main'));
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
 let recovery=null;
 const recoveryLabels={...labels,notes:'Internal notes',owner:'Follow-up owner',portrait:'Portrait and credit',
  nameOK:'Name approval',profileOK:'Profile approval',photoOK:'Image approval',notice:'Announcement',schedule:'Rounds and set times'};
@@ -933,6 +1034,9 @@ async function action(key,v){
  case 'editBulk':paste(bulkReview.text);return;
  case 'fixRow':paste(bulkReview.text,+v);return;
  case 'applyBulk':applyBulk();return;
+ case 'portraitBatch':choosePortraitBatch();return;
+ case 'previewPortraitBatch':await previewPortraitBatch();return;
+ case 'applyPortraitBatch':await applyPortraitBatch();return;
  case 'invite':{
   cleanOnly();if(inviteFor(byId(current))&&!confirm('Expire the earlier link and create a replacement?'))return;
   const secret=await write('invite',{artist:current});
@@ -1030,7 +1134,9 @@ document.addEventListener('click',async e=>{
   }else err(ex)
  }finally{busy=false;b.disabled=false}
 });
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;
+pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;
+  if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
  if(pendingSlot){focusArtist(pendingSlot.command.id);pendingSlot=null}}});
