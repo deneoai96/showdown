@@ -4,6 +4,7 @@ import {readFile,writeFile,cp,mkdir,rm} from 'node:fs/promises';
 import {calendar,dateText,getEvent,melbourne} from './event.mjs';
 import {venueLinks} from './venue.mjs';
 import {validateLineup} from './lineup.mjs';
+import {writeAdminBundle} from './admin-bundle.mjs';
 const read=p=>readFile(p,'utf8');
 async function buildEvent(){
   if(process.argv.includes('--rehearsal'))return getEvent({});
@@ -93,6 +94,7 @@ for(const name of ['site.css','site.js']) {
 await rm('dist',{recursive:true,force:true});
 await mkdir('dist',{recursive:true});
 await cp('public','dist',{recursive:true});
+await writeAdminBundle('dist');
 const headers=JSON.parse(await read('vercel.json')).headers[0].headers;
 await Promise.all(Object.entries({
   'site.js':script,'index.html':html,'event.json':JSON.stringify(event),
