@@ -40,6 +40,28 @@ test('unknown login, browser binding, single use, origin, logout and lockout',as
  assert.equal((await e.post('verify',{code},b.cookie)).status,401);
  await a.call('logout');assert.equal((await a.call('load')).status,401);
 });
+test('an owner-bound stale tab cannot read, save, upload or publish under a different owner',async()=>{
+ const e=env(),dene=await e.login(),joel=await e.login('Joel');
+ const base=(await dene.call('load',{expectedOwner:'Dene'})).data;
+ const original=await (await e.get()).json();
+ const draft=structuredClone(base.draft);draft.artists[0].notes='Synthetic unsaved draft';
+ const params={expectedOwner:'Dene',version:base.version,artist:ids[0],draft,stage:'lineup',jpeg:'/9j/2Q==',revision:initialRevision};
+ for(const action of ['load','save','upload','photo','past','publish','invite','accept','revoke','logout']){
+  const result=await joel.call(action,params);
+  assert.equal(result.status,409,action);
+  assert.equal(result.data.code,'OWNER_CHANGED',action);
+ }
+ // Authentication remains authoritative; the hint is only a stale-tab guard.
+ assert.equal((await e.post('load',params)).status,401);
+ assert.equal((await joel.call('load')).data.actor,'Joel');
+ assert.equal((await joel.call('load')).data.version,base.version);
+ assert.deepEqual((await joel.call('load')).data.draft,base.draft);
+ assert.deepEqual(await (await e.get()).json(),original);
+ const saved=await dene.call('save',{...params,draft});
+ assert.equal(saved.status,200);
+ assert.equal(saved.data.history[0].actor,'Dene');
+ assert.equal(saved.data.draft.artists[0].notes,'Synthetic unsaved draft');
+});
 test('save, optimistic conflict, public releases, withdrawal, history, venue date rollover',async()=>{
  const e=env(),a=await e.login(),b=await e.login('Joel');
  assert.equal((await (await e.get()).json()).stage,'lineup');

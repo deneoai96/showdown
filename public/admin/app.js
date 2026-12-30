@@ -33,11 +33,11 @@ const notice=(s,error=false)=>{
  n.textContent=s;n.className=error?'error warn':'';timer=setTimeout(()=>{n.textContent=''},error?10500:4300);
 };
 const err=e=>notice(e.message||'Please try again.',true);
-async function api(action,fields={}){
- const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),cache:'no-store',signal:AbortSignal.timeout(18000)});
+async function api(action,fields={},allowOwnerChange=false){
+ const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields,...(state&&!allowOwnerChange?{expectedOwner:state.actor}:{})}),cache:'no-store',signal:AbortSignal.timeout(18000)});
  const data=await response.json().catch(()=>({error:'Backstage is unavailable. Check the deployment.'}));
  if(!response.ok||data.error){
-  const e=new Error(data.error||'Check the connection.');e.status=response.status;throw e;
+  const e=new Error(data.error||'Check the connection.');e.status=response.status;e.code=data.code;throw e;
  }
  if(rehearsal&&response.headers.has('X-Rehearsal-Code'))data.localCode=response.headers.get('X-Rehearsal-Code');
  return data;
@@ -76,8 +76,8 @@ function mark(){
 function update(x){
  state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
 }
-async function load(){
- update(await api('load'));stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
+async function load(allowOwnerChange=false){
+ update(await api('load',{},allowOwnerChange));stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
 }
 async function write(action,data={}){
  const result=await api(action,{version:state.version,...data});
@@ -1056,6 +1056,36 @@ function combineDraft(){
  notice(dirty?'Combined in this tab. Review and save the draft.':'The saved draft already contains your choices.');
  $('#savebar button')?.focus({preventScroll:true});
 }
+function sessionDialog(ex){
+ const changed=ex.code==='OWNER_CHANGED';
+ modal(changed?'Your owner session changed':'Check your session',
+  '<p>'+esc(ex.message)+'</p>'+
+  '<p>This tab was opened by <b>'+esc(state.actor)+'</b>. Keep it open and sign in as that owner in another tab (sign out there first if needed), then check sign-in here. Nothing will be saved or published automatically.</p>'+
+  (dirty?'<p class="accent">Your unsaved working edits remain in this tab.</p>':'')+
+  '<div class="buttons"><a class="btn" href="/admin/" target="_blank" rel="noopener">Open Backstage in a new tab</a>'+
+  btn('resumeSession','Check sign-in and resume','main')+'</div>'+
+  '<p class="muted">A downloaded copy contains the applied working draft and may include private notes.'+
+  (editing?' It does not include unapplied changes or an unuploaded portrait in the open card. Keep this tab open.':'')+'</p>'+
+  '<div class="buttons">'+btn('backup','Download my draft')+btn('reload','Discard and open saved draft','danger')+'</div>');
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+async function resumeSession(){
+ const base=state,latest=await api('load');
+ if(!pop.open||base!==state)return;
+ if(latest.actor!==base.actor||!Number.isSafeInteger(latest.version)||latest.version<base.version)
+  throw Error('Check the signed-in owner and draft version. Your local edits are still here.');
+ // The version guard on save must still compare against the original draft.
+ // Do not update the base, close the editor, or upload a local portrait here.
+ // If the saved draft advanced, the normal three-way review follows on save.
+ if(dirty||editing){
+  pop.close();
+  notice(latest.version>base.version?'Signed in again. The saved draft changed; save to review and combine your edits.':'Signed in again. Your edits are still here; save when ready.');
+  $('#savebar button')?.focus({preventScroll:true});return;
+ }
+ update(latest);stage=state.published.stage==='hidden'?'lineup':state.published.stage;
+ groups=[...(state.published.releasedRounds||allGroups)];pop.close();render();
+ notice('Signed in again. Review the latest saved draft before taking action.');
+}
 async function action(key,v){
  switch(key){
  case 'close':pop.close();return;
@@ -1088,6 +1118,7 @@ async function action(key,v){
   return;
  case 'compareDraft':await compareDraft();return;
  case 'combine':combineDraft();return;
+ case 'resumeSession':await resumeSession();return;
  case 'edit':await edit(v);return;
  case 'reviewMove':
   if(!v||!byId(v)||!queuedArtists().some(a=>a.id===v))return;
@@ -1205,7 +1236,7 @@ async function action(key,v){
  }
  case 'reload':
   if(dirty&&!confirm('Discard all unsaved edits and load the saved draft?'))return;
-  await load();pop.close();return;
+  await load(true);pop.close();return;
  }
 }
 document.addEventListener('click',async e=>{
@@ -1213,12 +1244,14 @@ document.addEventListener('click',async e=>{
  busy=true;b.disabled=true;
  try{await action(b.dataset.act,b.dataset.val)}
  catch(ex){
-  if(ex.status===409&&b.dataset.act==='save'&&dirty){
+  if(state&&(ex.status===401||ex.code==='OWNER_CHANGED')){
+   sessionDialog(ex);
+  }else if(ex.status===409&&b.dataset.act==='save'&&dirty){
    modal('Draft changed','<p>Another change arrived before your save. Your edits are still in this tab. Compare them with the latest saved draft before trying again.</p>'+
     btn('compareDraft','Review changes','main')+'<p class="muted">A downloaded copy may contain private notes. Keep it secure.</p>'+
     '<div class="buttons">'+btn('backup','Download my draft')+btn('reload','Discard and reload','danger')+'</div>');
-  }else if(ex.status===409||ex.status===401){
-   modal('Check your session', '<p>'+esc(ex.message)+'</p><p>Your copy can contain private notes. Store it securely.</p>'+btn('backup','Download my draft')+(ex.status===401?'<a class="btn" href="/admin/" target="_blank">Sign in in a new tab <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a>':'')+btn('reload','Reload saved version'));
+  }else if(state&&ex.status===409){
+   modal('Saved draft changed', '<p>'+esc(ex.message)+'</p><p>Your copy can contain private notes. Store it securely.</p>'+btn('backup','Download my draft')+btn('reload','Reload saved version'));
   }else err(ex)
  }finally{busy=false;b.disabled=false}
 });
