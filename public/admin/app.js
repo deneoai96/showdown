@@ -83,10 +83,12 @@ async function write(action,data={}){
  const secret=result.secret;update(result);return secret;
 }
 async function save(){
+ const id=page==='artists'&&$('#profile')?current:null;
+ const finish=()=>id?returnToRoster(id):render();
  if(editing)applyEditor();
- if(!dirty){render();notice('No changes to save.');return}
+ if(!dirty){finish();notice('No changes to save.');return}
  const clean=sanitise(d);
- await write('save',{draft:clean});render();notice('Draft saved. Public release unchanged.');
+ await write('save',{draft:clean});finish();notice('Draft saved. Public release unchanged.');
 }
 const navShort={home:'Home',artists:'Artists',rounds:'Rounds',times:'Times',publish:'Publish',studio:'Studio',history:'Activity'};
 function nav(){
@@ -209,11 +211,35 @@ function artists(){
  $('[name=ownerQueue]').onchange=e=>{ownerQueue=e.target.value;roster()};
  $('[name=filter]').onchange=e=>{filter=e.target.value;roster()};roster();
 }
-function roster(){
+function queuedArtists(){
  const query=search.trim().toLowerCase().replace(/^@/,'');
- const list=d.artists.filter(a=>ownerMatches(a,ownerQueue)&&queueMatches(a,filter)&&[a.name,a.genres,a.city,a.instagram,a.soundcloud,a.spotify,a.website].join(' ').toLowerCase().includes(query));
+ return d.artists.filter(a=>ownerMatches(a,ownerQueue)&&queueMatches(a,filter)&&[a.name,a.genres,a.city,a.instagram,a.soundcloud,a.spotify,a.website].join(' ').toLowerCase().includes(query));
+}
+function roster(){
+ const list=queuedArtists();
  $('#rosterCount').textContent=list.length+' of '+d.artists.length+' artists';
  $('#roster').innerHTML=list.length?list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join(''):'<p class="muted">No artists match this queue. Change or clear the filters.</p>';
+}
+// Use roster order even when approving the current card removes it from the filter.
+function adjacentArtist(id,step){
+ const index=d.artists.findIndex(a=>a.id===id);
+ const matches=new Set(queuedArtists().map(a=>a.id));
+ if(index===-1)return null;
+ for(let i=index+step;i>=0&&i<d.artists.length;i+=step)
+  if(matches.has(d.artists[i].id))return d.artists[i];
+ return null;
+}
+function reviewPosition(id){
+ const list=queuedArtists(),index=list.findIndex(a=>a.id===id);
+ return index===-1?'Outside current queue':(index+1)+' of '+list.length+' in queue';
+}
+function returnToRoster(id){
+ render();
+ const candidates=[id,adjacentArtist(id,1)?.id,adjacentArtist(id,-1)?.id];
+ const rows=all('#roster [data-act=edit]');
+ const target=candidates.map(key=>rows.find(b=>b.dataset.val===key)).find(Boolean)||$('#find');
+ if(root.inert)requestAnimationFrame(()=>{if(target?.isConnected)target.focus()});
+ else target?.focus();
 }
 const profileInputs=a=>Object.entries(fields).filter(([k])=>k!=='credit').map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
 function profileForm(a,artist=false){
@@ -227,7 +253,10 @@ function profileForm(a,artist=false){
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
  (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+btn('submitArtist','Send for organiser review','main'):
  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for profile and spotlight use','photoOK',a.photoOK)+
- '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+btn('apply','Apply to draft','main'))+
+ '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+
+ '<div class="buttons">'+btn('apply','Apply to draft','main')+
+ (adjacentArtist(a.id,1)?btn('applyNext','Apply &amp; next','','','aria-label="Apply to draft and review next artist"'):'')+'</div>'+
+ '<small>Applies to this tab. Save draft to keep the changes for both owners.</small>')+
  '</form><div class="stack"><div class="preview" id="artistPreview"></div><div id="follow"></div></div></div>';
 }
 function drawPreview(){
@@ -338,11 +367,16 @@ async function openPhoto(id,source){
 }
 async function edit(id,source){
  current=id;const a=byId(id),inv=inviteFor(a);
- $('#view').innerHTML='<div class="row">'+btn('back','← All artists')+'<span class="tag">Profile studio</span></div>'+profileForm(a);
+ const previous=adjacentArtist(id,-1),next=adjacentArtist(id,1);
+ $('#view').innerHTML='<div class="row">'+btn('back','← Artist queue')+'<span class="tag">'+esc(reviewPosition(id))+'</span></div>'+
+ '<div class="row"><h1 id="reviewArtistTitle" tabindex="-1">'+esc(a.name)+'</h1><div class="buttons">'+
+ btn('reviewMove','← Previous','',previous?.id||'',previous?'aria-label="Previous artist: '+esc(previous.name)+'"':'disabled')+
+ btn('reviewMove','Next →','',next?.id||'',next?'aria-label="Next artist: '+esc(next.name)+'"':'disabled')+'</div></div>'+profileForm(a);
  $('#follow').innerHTML='<div class="card stack tight"><h3>Private artist check</h3><p class="muted">The artist can upload a spotlight photo and suggest changes. Anyone with the private link can view this card and submit once within seven days. No message is sent.</p>'+
  (inv?(inv.suggestion?'<small>Reply received · waiting for your review</small>':'<small>Expires '+when(inv.expires)+'</small>')+(inv.suggestion?btn('suggestion','Review reply','main'):btn('invite','Replace link'))+btn('revoke','Close link','danger'):btn('invite','Create private link'))+'</div>';
  window.scrollTo(0,0);
  await bindProfile(a);
+ $('#reviewArtistTitle')?.focus({preventScroll:true});
  if(source)await $('#profile').choosePhoto(source);
 }
 async function guestForm(){
@@ -874,10 +908,25 @@ async function action(key,v){
  case 'compareDraft':await compareDraft();return;
  case 'combine':combineDraft();return;
  case 'edit':await edit(v);return;
+ case 'reviewMove':
+  if(!v||!byId(v)||!queuedArtists().some(a=>a.id===v))return;
+  if(reading)throw Error('Wait for the image to finish.');
+  if(editing&&!confirm('Discard unsaved changes on this artist card?'))return;
+  editing=false;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);
+  $('#savebar').innerHTML=saveControls();await edit(v);return;
  case 'back':
   if(editing&&!confirm('Discard unsaved changes on this artist card?'))return;
-  editing=false;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);render();return;
- case 'apply':await prepareEditor();applyEditor();render();notice(dirty?'Working draft updated. Save when ready.':'No changes to save.');return;
+  editing=false;dirty=JSON.stringify(d)!==JSON.stringify(state.draft);returnToRoster(current);return;
+ case 'apply':
+ case 'applyNext':{
+  const id=current,next=key==='applyNext'?adjacentArtist(id,1):null;
+  await prepareEditor();applyEditor();
+  if(next){
+   $('#savebar').innerHTML=saveControls();
+   await edit(next.id);
+  }else returnToRoster(id);
+  notice(dirty?'Working draft updated. Save when ready.':'No changes to save.');return;
+ }
  case 'paste':paste();return;
  case 'import':reviewBulk();return;
  case 'previewProfiles':await reviewProfiles();return;
