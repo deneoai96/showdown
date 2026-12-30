@@ -1,11 +1,11 @@
 """Venue operator rehearsal using only synthetic, intercepted releases."""
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from schedule_fixture import ROOT, EVENT, CROSSING, schedule
+from schedule_fixture import ROOT, EVENT, CROSSING, schedule, iso
 
 
 def release(revision, *groups):
@@ -116,6 +116,35 @@ def check(browser, width, height):
     expect_group(2)
     page.locator('#next').click()
     expect_group(4)
+    # Event details have their own verified snapshot, not the artist release
+    # revision. A correction must update the header without moving or rebuilding
+    # the selected group, and must not restart automatic rotation.
+    edition = page.locator('#edition')
+    expect(edition).to_contain_text('Sat 23 Jan')
+    page.evaluate("window.originalRows = [...document.querySelectorAll('#artists .row')]")
+    corrected = dict(EVENT, venue='Fixture corrected venue', address='Fixture corrected address',
+        starts_at=iso(datetime.fromisoformat(EVENT['starts_at']) + timedelta(days=1)),
+        ends_at=iso(datetime.fromisoformat(EVENT['ends_at']) + timedelta(days=1)))
+    event = corrected
+    update(feed)
+    expect(edition).to_contain_text('Sun 24 Jan')
+    expect(edition).to_contain_text('Fixture corrected venue')
+    expect_group(4)
+    assert page.evaluate("[...document.querySelectorAll('#artists .row')].every((row, i) => row === originalRows[i])")
+    cycle.evaluate('button => button.click()')
+    page.clock.fast_forward(13999)
+    event = EVENT
+    update(feed)
+    expect(edition).to_contain_text('Sat 23 Jan')
+    expect(edition).to_contain_text(EVENT['venue'])
+    expect_group(4, paused=False)
+    assert page.evaluate("[...document.querySelectorAll('#artists .row')].every((row, i) => row === originalRows[i])")
+    page.clock.fast_forward(1)
+    expect_group(2, paused=False)
+    # The idle desktop overlay is intentionally non-clickable until activity.
+    # Exercise its keyboard control rather than forcing a hidden pointer click.
+    page.locator('#next').press('Enter')
+    expect_group(4)
     signal('offline')
     cleared()
     # Inserting an earlier round changes the page index, not the operator's choice.
@@ -140,6 +169,23 @@ def check(browser, width, height):
     expect(rows.nth(1)).to_contain_text('Sun 24 Jan')
     resume()
     expect_group(5)
+    # With timed cards, use the corrected event day only if every appearance
+    # still fits the event. The published slot times must remain unchanged.
+    slots = rows.all_text_contents()
+    event = dict(EVENT, starts_at=iso(datetime.fromisoformat(EVENT['starts_at']) - timedelta(days=1)))
+    update(feed)
+    expect(edition).to_contain_text('Fri 22 Jan')
+    expect(edition).to_contain_text('Scheduled sets')
+    expect_group(5)
+    assert rows.all_text_contents() == slots
+    event = corrected
+    update(feed)
+    cleared()
+    event = EVENT
+    update(feed)
+    expect_group(5)
+    expect(edition).to_contain_text('Sat 23 Jan')
+    assert rows.all_text_contents() == slots
 
     # A suspended document cannot reveal names in response to an online event.
     page.evaluate("""() => {
@@ -246,7 +292,7 @@ def check(browser, width, height):
         assert page.evaluate('document.documentElement.scrollHeight <= innerHeight')
     assert not errors, errors
     page.close()
-    print(width, height, 'passed selection, changing rounds, retry, late replies, midnight and withdrawals')
+    print(width, height, 'passed live event corrections, rotation, selection, changing rounds, retry, late replies, midnight and withdrawals')
 
 
 with sync_playwright() as pw:
