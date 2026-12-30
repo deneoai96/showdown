@@ -21,13 +21,12 @@ const icons=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M5 21v-3a5 5 
 const rehearsal=location.hostname==='127.0.0.1';
 const review=new URLSearchParams(location.hash.slice(1)).get('review');
 if(review)history.replaceState(null,'',location.pathname);
-let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
+let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 const cache=new Map();
 const when=t=>new Date(t).toLocaleString('en-AU',{timeZone:'Australia/Melbourne',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-const ready=(a)=>a.nameOK&&(a.profileOK||(!a.bio&&!a.listen&&!a.photo));
 const notice=(s,error=false)=>{
  clearTimeout(timer);const n=pop.open?$('#modalmsg'):$('#alert');if(!n)return;
  n.textContent=s;n.className=error?'error warn':'';timer=setTimeout(()=>{n.textContent=''},error?10500:4300);
@@ -44,7 +43,7 @@ async function api(action,fields={}){
 }
 function gate(second=false,code=''){
  artwork.subject='';artwork.height=1920;
- state=null;d=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';search='';
+ state=null;d=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
  root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
  (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
@@ -103,6 +102,15 @@ function render(){
 }
 const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
 const signalled=a=>!!inviteFor(a)?.suggestion;
+const reviewQueues={'':'All statuses',attention:'Needs attention',check:'Needs approval',name:'Name needs approval',profile:'Profile needs approval',reply:'Artist replied',waiting:'Waiting for artist',approved:'Profile approved',portrait:'Portrait approved',photo:'Portrait not approved'};
+const ownerQueues={'':'All owners',Dene:'Dene queue',Joel:'Joel queue',unassigned:'Unassigned',mine:'Assigned to me'};
+const queueMatches=(a,status)=>({
+ '':true,attention:signalled(a)||!a.nameOK||!a.profileOK,check:!a.nameOK||!a.profileOK,
+ name:!a.nameOK,profile:!a.profileOK,reply:signalled(a),waiting:!!inviteFor(a)&&!signalled(a),
+ approved:a.profileOK,portrait:!!a.photo&&a.photoOK,photo:!a.photo||!a.photoOK
+})[status]===true;
+const ownerMatches=(a,owner)=>!owner||(owner==='unassigned'?!a.owner:a.owner===(owner==='mine'?state.actor:owner));
+const queueTarget=(status='',owner='')=>'artists:'+status+':'+owner;
 const jump=(key,text)=>btn('go',text,'',key);
 function home(){
  {
@@ -113,7 +121,7 @@ function home(){
  const roundsReady=d.artists.filter(a=>a.round).length;
  const timesReady=d.artists.filter(a=>a.start!=null&&a.end!=null).length;
  const replies=d.artists.filter(a=>signalled(a)).length;
- const attention=(!namesReady?1:0)+(!profilesReady?1:0)+replies;
+ const attention=d.artists.filter(a=>queueMatches(a,'attention')).length;
  const ownerNames=['Dene','Joel'];
  const ownerRows=ownerNames.map(owner=>{
   const owned=d.artists.filter(a=>a.owner===owner);
@@ -122,7 +130,7 @@ function home(){
   return [owner,owned.length,waiting,open];
  });
  const unassigned=d.artists.filter(a=>!a.owner).length;
- const ownerCard=([owner,totalOwned,waiting,open])=>'<button class="owner-card" data-act="go" data-val="artists" aria-label="Open '+owner+' artists"><span class="eyebrow">'+owner+'</span><strong>'+totalOwned+'</strong><small>'+waiting+' replies · '+open+' approvals open</small><span aria-hidden="true">→</span></button>';
+ const ownerCard=([owner,totalOwned,waiting,open])=>'<button class="owner-card" data-act="go" data-val="'+queueTarget('',owner)+'" aria-label="Open '+owner+' artists"><span class="eyebrow">'+owner+'</span><strong>'+totalOwned+'</strong><small>'+waiting+' replies · '+open+' approvals open</small><span aria-hidden="true">→</span></button>';
  const metric=(label,value,detail,action)=>'<button class="dash-metric" data-act="go" data-val="'+action+'"><span class="eyebrow">'+label+'</span><strong>'+value+'</strong><small>'+detail+'</small><span class="dash-arrow" aria-hidden="true">↗</span></button>';
  const action=(label,detail,target,kind='')=>'<button class="dash-action '+kind+'" data-act="go" data-val="'+target+'"><span><b>'+label+'</b><small>'+detail+'</small></span><span aria-hidden="true">→</span></button>';
  const readiness=[
@@ -133,16 +141,17 @@ function home(){
   ['Set times',timesReady,total,timesReady===total]
  ];
  $('#view').innerHTML='<section class="hero dashboard-hero"><div><span class="tag">SHOWDOWN / Organiser command centre</span><h1>Make the next move.</h1><p>Everything that needs attention before the next controlled release, in one place.</p></div><div class="dashboard-state"><span class="eyebrow">Public release</span><strong>'+esc(state.published.stage==='hidden'?'Private':'v'+state.published.revision)+'</strong><small>'+esc(stageTitle(state.published))+' · '+when(state.published.publishedAt)+'</small></div></section>'+
- '<section class="command-grid" aria-label="Backstage readiness">'+metric('Artists',total,'Confirmed roster','artists')+metric('Needs attention',attention,attention?'Replies or approvals waiting':'No urgent queue','artists')+metric('Portraits',portraitsReady,total+' approved for spotlight','artists')+metric('Set times',timesReady,total+' scheduled','times')+'</section>'+
- '<div class="dashboard-columns"><section class="card stack tight"><div class="row"><div><span class="eyebrow">Next actions</span><h2>Keep the release moving</h2></div><span class="pill">'+(attention?'Action needed':'Ready')+'</span></div>'+
- (replies?action('Review artist replies',replies+' private response'+(replies===1?'':'s')+' waiting','artists','priority'):'')+
- (namesReady<total?action('Clear name approvals',(total-namesReady)+' artist'+(total-namesReady===1?'':'s')+' need a name check','artists','priority'):'')+
- (profilesReady<total?action('Complete profile review',(total-profilesReady)+' profile'+(total-profilesReady===1?'':'s')+' need organiser approval','artists'):'')+
+ '<section class="command-grid" aria-label="Backstage readiness">'+metric('Artists',total,'Confirmed roster',queueTarget())+metric('Needs attention',attention,'Artists with replies or approvals waiting',queueTarget('attention'))+metric('Portraits',portraitsReady,'of '+total+' approved for spotlight',queueTarget('portrait'))+metric('Set times',timesReady,'of '+total+' scheduled','times')+'</section>'+
+ '<div class="dashboard-columns"><section class="card stack tight"><div class="row"><div><span class="eyebrow">Next actions</span><h2>Keep the release moving</h2></div><span class="pill">'+(attention||portraitsReady<total||roundsReady<total||timesReady<total?'Action needed':'Review ready')+'</span></div>'+
+ (replies?action('Review artist replies',replies+' private response'+(replies===1?'':'s')+' waiting',queueTarget('reply'),'priority'):'')+
+ (namesReady<total?action('Clear name approvals',(total-namesReady)+' artist'+(total-namesReady===1?' needs':'s need')+' a name check',queueTarget('name'),'priority'):'')+
+ (profilesReady<total?action('Complete profile review',(total-profilesReady)+' profile'+(total-profilesReady===1?' needs':'s need')+' organiser approval',queueTarget('profile')):'')+
+ (portraitsReady<total?action('Review spotlight portraits',(total-portraitsReady)+' portrait'+(total-portraitsReady===1?' is':'s are')+' not approved',queueTarget('photo')):'')+
  (roundsReady<total?action('Assign rounds',(total-roundsReady)+' artists remain unassigned','rounds'):'')+
  (timesReady<total?action('Prepare set times',(total-timesReady)+' artists have no complete time','times'):'')+
  (!replies&&namesReady===total&&profilesReady===total&&roundsReady===total&&timesReady===total?action('Review the next release','Open the controlled publisher','publish','priority'):'')+
  '</section><section class="card stack tight"><div class="row"><div><span class="eyebrow">Release readiness</span><h2>Guest-facing checks</h2></div><span class="pill">'+readiness.filter(x=>x[3]).length+'/'+readiness.length+'</span></div><div class="readiness-list">'+readiness.map(([label,value,max,ok])=>'<div class="readiness-row"><span><b>'+label+'</b><small>'+value+' / '+max+'</small></span><span class="readiness-bar"><i style="width:'+Math.round(value/max*100)+'%"></i></span><strong class="'+(ok?'ready':'pending')+'">'+(ok?'Ready':'Open')+'</strong></div>').join('')+'</div><div class="buttons">'+btn('go','Open publisher','main','publish')+'<a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page ↗</a></div></section></div>'+
- '<section class="card owner-handoff"><div class="row"><div><span class="eyebrow">Two-owner handoff</span><h2>Keep Dene and Joel aligned</h2><p class="muted">Private queue counts only. Permissions and publication state stay unchanged.</p></div><span class="pill">'+unassigned+' unassigned</span></div><div class="owner-grid">'+ownerRows.map(ownerCard).join('')+'<button class="owner-card" data-act="go" data-val="artists" aria-label="Open unassigned artists"><span class="eyebrow">Unassigned</span><strong>'+unassigned+'</strong><small>Needs an owner before review</small><span aria-hidden="true">→</span></button></div></section>'+'<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
+ '<section class="card owner-handoff"><div class="row"><div><span class="eyebrow">Two-owner handoff</span><h2>Keep Dene and Joel aligned</h2><p class="muted">Private queue counts only. Permissions and publication state stay unchanged.</p></div><span class="pill">'+unassigned+' unassigned</span></div><div class="owner-grid">'+ownerRows.map(ownerCard).join('')+'<button class="owner-card" data-act="go" data-val="'+queueTarget('','unassigned')+'" aria-label="Open unassigned artists"><span class="eyebrow">Unassigned</span><strong>'+unassigned+'</strong><small>Needs an owner before review</small><span aria-hidden="true">→</span></button></div></section>'+'<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
  }
  return;
  const total=d.artists.length,cleared=d.artists.filter(a=>a.nameOK).length,grouped=d.artists.filter(a=>a.round).length,
@@ -193,15 +202,18 @@ function activity(){
 const byId=id=>d.artists.find(a=>a.id===id);
 function artists(){
  $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.',btn('paste','Bulk update'))+
- '<div class="flex"><input class="grow" id="find" type="search" value="'+esc(search)+'" aria-label="Find an artist" placeholder="Name, city or sound">'+select('filter',{'':'All artists',check:'Needs review',waiting:'Waiting for artist',reply:'Artist replied',mine:'Assigned to me',approved:'Profile approved'},filter,'aria-label="Filter artists"')+'</div><div class="card" id="roster"></div>';
- const ownerSelect=$('[name=filter]');[['owner:Dene','Dene queue'],['owner:Joel','Joel queue'],['unassigned','Unassigned']].forEach(([value,label])=>ownerSelect.append(new Option(label,value)));ownerSelect.value=filter;
- $('#find').oninput=e=>{search=e.target.value;roster()};ownerSelect.onchange=e=>{filter=e.target.value;roster()};roster();
+ '<div class="card stack tight"><label>Find an artist<input id="find" type="search" value="'+esc(search)+'" placeholder="Name, city, sound or profile" aria-controls="roster"></label>'+
+ '<div class="buttons"><label class="grow">Owner'+select('ownerQueue',ownerQueues,ownerQueue,'aria-controls="roster"')+'</label><label class="grow">Status'+select('filter',reviewQueues,filter,'aria-controls="roster"')+'</label></div>'+
+ '<div class="row"><span id="rosterCount" class="eyebrow" role="status"></span>'+btn('clearArtists','Clear filters','mini')+'</div><div id="roster"></div></div>';
+ $('#find').oninput=e=>{search=e.target.value;roster()};
+ $('[name=ownerQueue]').onchange=e=>{ownerQueue=e.target.value;roster()};
+ $('[name=filter]').onchange=e=>{filter=e.target.value;roster()};roster();
 }
 function roster(){
- const list=d.artists.filter(a=>[a.name,a.genres,a.city].join(' ').toLowerCase().includes(search.trim().toLowerCase())&&(!filter||
- (filter.startsWith('owner:')?a.owner===filter.slice(6):filter==='unassigned'?!a.owner:
- ({check:!ready(a)||!a.profileOK,waiting:inviteFor(a)&&!signalled(a),reply:signalled(a),mine:a.owner===state.actor,approved:a.profileOK})[filter])));
- $('#roster').innerHTML='<span class="eyebrow">'+list.length+' of 25 artists</span>'+list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner].filter(Boolean).join(' · ')||'Melbourne 2027')+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Name only')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join('');
+ const query=search.trim().toLowerCase().replace(/^@/,'');
+ const list=d.artists.filter(a=>ownerMatches(a,ownerQueue)&&queueMatches(a,filter)&&[a.name,a.genres,a.city,a.instagram,a.soundcloud,a.spotify,a.website].join(' ').toLowerCase().includes(query));
+ $('#rosterCount').textContent=list.length+' of '+d.artists.length+' artists';
+ $('#roster').innerHTML=list.length?list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join(''):'<p class="muted">No artists match this queue. Change or clear the filters.</p>';
 }
 const profileInputs=a=>Object.entries(fields).filter(([k])=>k!=='credit').map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
 function profileForm(a,artist=false){
@@ -606,7 +618,7 @@ function restore(){
  const {past}=restoreTarget;
  d=currentRestore().next;
  stage=past.stage;groups=[...(past.releasedRounds||allGroups)];page='artists';
- restoreTarget=null;filter='';search='';mark();pop.close();render();
+ restoreTarget=null;filter='';ownerQueue='';search='';mark();pop.close();render();
  notice('Earlier release copied to this tab. Check approvals before saving.');
 }
 function cleanOnly(){if(dirty)throw Error('Save or discard your current draft first.')}
@@ -768,10 +780,16 @@ async function action(key,v){
  case 'logout':if(dirty&&!confirm('Discard unsaved edits and sign out?'))return;await api('logout');gate();return;
  case 'go':
   if(editing){await prepareEditor();applyEditor()}
+  if(v.startsWith('artists:')){
+   const [,status,owner]=v.split(':');
+   if(!Object.hasOwn(reviewQueues,status)||!Object.hasOwn(ownerQueues,owner))throw Error('Unknown artist queue.');
+   filter=status;ownerQueue=owner;search='';page='artists';render();window.scrollTo(0,0);$('#find')?.focus();return;
+  }
   page=v;render();window.scrollTo(0,0);return;
  case 'discard':if(confirm('Discard your local edits and reload the saved draft?'))await load();return;
  case 'refresh':await load();return;
  case 'clearActivity':activitySearch='';activityKind='';activity();return;
+ case 'clearArtists':filter='';ownerQueue='';search='';artists();$('#find')?.focus();return;
  case 'save':
   root.inert=true;
   try{if(editing)await prepareEditor();await save()}finally{root.inert=false}
@@ -873,10 +891,6 @@ async function action(key,v){
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return;
- if(b.classList.contains('owner-card')){
-  const match=(b.getAttribute('aria-label')||'').match(/^Open (Dene|Joel|unassigned) artists$/i);
-  if(match)filter=match[1].toLowerCase()==='unassigned'?'unassigned':'owner:'+match[1];
- }
  busy=true;b.disabled=true;
  try{await action(b.dataset.act,b.dataset.val)}
  catch(ex){
