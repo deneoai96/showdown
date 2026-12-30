@@ -194,11 +194,13 @@ const byId=id=>d.artists.find(a=>a.id===id);
 function artists(){
  $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.',btn('paste','Bulk update'))+
  '<div class="flex"><input class="grow" id="find" type="search" value="'+esc(search)+'" aria-label="Find an artist" placeholder="Name, city or sound">'+select('filter',{'':'All artists',check:'Needs review',waiting:'Waiting for artist',reply:'Artist replied',mine:'Assigned to me',approved:'Profile approved'},filter,'aria-label="Filter artists"')+'</div><div class="card" id="roster"></div>';
- $('#find').oninput=e=>{search=e.target.value;roster()};$('[name=filter]').onchange=e=>{filter=e.target.value;roster()};roster();
+ const ownerSelect=$('[name=filter]');[['owner:Dene','Dene queue'],['owner:Joel','Joel queue'],['unassigned','Unassigned']].forEach(([value,label])=>ownerSelect.append(new Option(label,value)));ownerSelect.value=filter;
+ $('#find').oninput=e=>{search=e.target.value;roster()};ownerSelect.onchange=e=>{filter=e.target.value;roster()};roster();
 }
 function roster(){
  const list=d.artists.filter(a=>[a.name,a.genres,a.city].join(' ').toLowerCase().includes(search.trim().toLowerCase())&&(!filter||
- ({check:!ready(a)||!a.profileOK,waiting:inviteFor(a)&&!signalled(a),reply:signalled(a),mine:a.owner===state.actor,approved:a.profileOK})[filter]));
+ (filter.startsWith('owner:')?a.owner===filter.slice(6):filter==='unassigned'?!a.owner:
+ ({check:!ready(a)||!a.profileOK,waiting:inviteFor(a)&&!signalled(a),reply:signalled(a),mine:a.owner===state.actor,approved:a.profileOK})[filter])));
  $('#roster').innerHTML='<span class="eyebrow">'+list.length+' of 25 artists</span>'+list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner].filter(Boolean).join(' · ')||'Melbourne 2027')+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Name only')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join('');
 }
 const profileInputs=a=>Object.entries(fields).filter(([k])=>k!=='credit').map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
@@ -871,6 +873,10 @@ async function action(key,v){
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return;
+ if(b.classList.contains('owner-card')){
+  const match=(b.getAttribute('aria-label')||'').match(/^Open (Dene|Joel|unassigned) artists$/i);
+  if(match)filter=match[1].toLowerCase()==='unassigned'?'unassigned':'owner:'+match[1];
+ }
  busy=true;b.disabled=true;
  try{await action(b.dataset.act,b.dataset.val)}
  catch(ex){
