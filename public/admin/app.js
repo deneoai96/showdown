@@ -4,7 +4,7 @@ import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublic
 import {trackPermissions} from './permissions.js';
 import {bulkPlan} from './bulk.js';
 import {draftPlan} from './recovery.js';
-import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups} from './model.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,7 +23,7 @@ const review=new URLSearchParams(location.hash.slice(1)).get('review');
 if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
-let releaseApproval=null;
+let releaseApproval=null,replyReview=null;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 const cache=new Map();
@@ -1056,6 +1056,38 @@ function combineDraft(){
  notice(dirty?'Combined in this tab. Review and save the draft.':'The saved draft already contains your choices.');
  $('#savebar button')?.focus({preventScroll:true});
 }
+function replyRow(row){
+ const {key,kind,from,saved,artist}=row,title=key==='portrait'?'Portrait and credit':labels[key];
+ const value=v=>recoveryValue(key,v);
+ if(kind==='saved'||kind==='same')return '<div class="tile" data-reply-field="'+key+'"><b>'+esc(title)+'</b><small class="accent"> &middot; '+(kind==='saved'?'Organiser-only edit — kept':'Both chose the same value — kept')+'</small><div class="compare-grid"><div><b>Original card</b><div>'+value(from)+'</div></div><div><b>Retained saved draft</b><div>'+value(saved)+'</div></div></div></div>';
+ const option=(side,label)=>'<label class="check"><input required type="radio" name="reply-'+key+'" value="'+side+'" '+(kind==='artist'&&side==='artist'?'checked':'')+'>'+label+'</label>';
+ return '<fieldset class="tile resolve" data-reply-field="'+key+'"><legend>'+esc(title)+'</legend><p class="'+(kind==='conflict'?'warn':'muted')+'">'+(kind==='conflict'?'Both changed this field. Choose which version to keep.':'Artist-only edit. You can keep the saved value instead.')+'</p><b>Original card</b><div>'+value(from)+'</div><div class="compare-grid"><div><b>Saved draft</b><div>'+value(saved)+'</div>'+option('saved','Keep saved')+'</div><div><b>Artist reply</b><div>'+value(artist)+'</div>'+option('artist','Use artist reply')+'</div></div></fieldset>';
+}
+function showArtistReply(){
+ cleanOnly();
+ const a=byId(current),inv=inviteFor(a);if(!inv?.suggestion)return;
+ const plan=artistReplyPlan(inv.baseline,a,inv.suggestion);
+ replyReview={artist:current,source:d,version:state.version,plan};
+ const conflict=plan.changes.filter(x=>x.kind==='conflict'),artist=plan.changes.filter(x=>x.kind==='artist'),retained=plan.changes.filter(x=>x.kind==='saved'||x.kind==='same');
+ modal('Artist reply','<p>Review the original card, saved draft and artist reply. Independent organiser edits are kept. Applying your choices closes this reply and updates the private draft only.</p>'+
+ (conflict.length?'<p class="warn">Choose a version for every conflicting field ('+conflict.length+').</p>':'<p class="accent">No conflicting edits.</p>')+
+ '<form id="resolveReply" class="stack tight">'+[...conflict,...artist,...retained].map(replyRow).join('')+
+ (!plan.changes.length?'<p>The artist confirmed the unchanged card. Existing permissions are retained.</p>':'')+
+ '<p id="replyOutcome" role="status"></p><div class="buttons">'+btn('accept','Apply choices privately','main')+btn('close','Cancel')+'</div></form>');
+ const form=$('#resolveReply');
+ const outcome=()=>{try{const next=plan.apply(replyChoices(form));const reset=['nameOK','profileOK','photoOK'].filter(k=>a[k]&&!next[k]);$('#replyOutcome').textContent=reset.length?'Reapproval needed: '+reset.map(k=>recoveryLabels[k]).join(', ')+'.':'Existing approvals are retained. No new approval is granted.'}catch{$('#replyOutcome').textContent='Choose a version for every conflicting field to see which approvals need review.'}};
+ form.onsubmit=e=>e.preventDefault();form.onchange=outcome;outcome();
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();portraits();
+}
+function replyChoices(form){return Object.fromEntries([...new FormData(form)].map(([key,value])=>[key.slice('reply-'.length),value]))}
+async function applyArtistReply(){
+ cleanOnly();const form=$('#resolveReply');
+ if(!form||!replyReview||replyReview.artist!==current||replyReview.version!==state.version||replyReview.source!==d)throw Error('Reload the artist reply before applying changes.');
+ if(!form.reportValidity())return;
+ const choices=replyChoices(form);replyReview.plan.apply(choices);
+ form.inert=true;try{await write('accept',{artist:current,replyChoices:choices})}finally{form.inert=false}
+ pop.close();await edit(current);notice('Artist reply reviewed. Public release unchanged.');
+}
 function sessionDialog(ex){
  const changed=ex.code==='OWNER_CHANGED';
  modal(changed?'Your owner session changed':'Check your session',
@@ -1156,16 +1188,11 @@ async function action(key,v){
   modal('Private review link','<p>For '+esc(byId(current).name)+' only. Copy it now. The link is valid for one submission within seven days. Creating another invalidates it.</p><textarea readonly id="privateLink">'+esc(linkValue)+'</textarea>'+btn('copy','Copy link','main'));return;
  }
  case 'copy':try{await navigator.clipboard.writeText(linkValue);notice('Copied')}catch{$('#privateLink').select();notice('Select Copy to save this link.')}return;
- case 'suggestion':{
-  const inv=inviteFor(byId(current)),s=inv?.suggestion;if(!s)return;
-  modal('Artist reply','<p>Compare against the saved card. Applying replaces the profile in the private draft and resets bio and portrait permissions.</p>'+
-   (inv.changed?check('The saved profile has changed. I reviewed the differences and approve replacing those edits.','acceptChanged',false):'')+(s.photo?'<img width="140" data-picture="'+s.photo+'" alt="Proposed portrait">':'')+
-   Object.entries(labels).filter(([k])=>s[k]||byId(current)[k]).map(([k,label])=>'<div class="tile"><b>'+label+'</b><p class="muted">'+esc(byId(current)[k]||'Blank')+'</p><p>'+esc(s[k]||'Remove')+'</p></div>').join('')+btn('accept','Apply privately','main'));portraits();return;
- }
- case 'accept':
+ case 'suggestion':showArtistReply();return;
+ case 'accept':await applyArtistReply();return;
  case 'revoke':
-  cleanOnly();if(key==='revoke'&&!confirm('Close this link and discard any pending reply?'))return;
-  await write(key,{artist:current,acceptChanged:!!$('[name=acceptChanged]')?.checked});pop.close();await edit(current);return;
+  cleanOnly();if(!confirm('Close this link and discard any pending reply?'))return;
+  await write(key,{artist:current});pop.close();await edit(current);return;
  case 'place':placement(byId(v));return;
  case 'pick':{
   const ids=Object.fromEntries(d.artists.filter(a=>!a.round&&!a.locked).map(a=>[a.id,a.name]));
@@ -1256,7 +1283,7 @@ document.addEventListener('click',async e=>{
  }finally{busy=false;b.disabled=false}
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}

@@ -48,6 +48,43 @@ export function profile(input){
  r.photo=input.photo||'';
  return r;
 }
+// An artist edits the card they received, not the newer organiser draft.
+// Compare those three versions without letting a reply touch private fields,
+// roster identity, running order, or approval flags. Treat image and credit
+// as a single choice so a credit cannot be attached to another photograph.
+export function artistReplyPlan(original,saved,proposed){
+ requireThat(original&&saved&&proposed,'Reload Backstage to review the original artist card.');
+ const [base,current,reply]=[original,saved,proposed].map(profile);
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const pair=p=>({photo:p.photo,credit:p.credit});
+ const changes=[];
+ for(const key of [...Object.keys(fields).filter(k=>k!=='credit'),'portrait']){
+  const value=p=>key==='portrait'?pair(p):p[key];
+  const from=value(base),existing=value(current),artist=value(reply);
+  if(equal(from,existing)&&equal(from,artist))continue;
+  const kind=equal(existing,artist)?'same':equal(from,artist)?'saved':equal(from,existing)?'artist':'conflict';
+  changes.push({key,kind,from,saved:existing,artist});
+ }
+ const selectable=changes.filter(row=>row.kind==='artist'||row.kind==='conflict');
+ function apply(choices={}){
+  requireThat(choices&&typeof choices==='object'&&!Array.isArray(choices),'Check the artist reply selections.');
+  for(const [key,side] of Object.entries(choices)){
+   requireThat(selectable.some(row=>row.key===key)&&['saved','artist'].includes(side),'Check the artist reply selections.');
+  }
+  const next={...current};
+  for(const row of selectable){
+   const explicit=Object.hasOwn(choices,row.key);
+   requireThat(row.kind!=='conflict'||explicit,'Choose which version to keep for every conflicting field.');
+   if((explicit?choices[row.key]:'artist')!=='artist')continue;
+   if(row.key==='portrait')Object.assign(next,row.artist);else next[row.key]=row.artist;
+  }
+  const p=profile(next);
+  return {...saved,...p,nameOK:saved.nameOK===true&&p.name===current.name,
+   photoOK:saved.photoOK===true&&equal(pair(p),pair(current)),
+   profileOK:saved.profileOK===true&&equal(p,current)};
+ }
+ return {changes,apply};
+}
 export function sanitise(input){
  requireThat(input&&Array.isArray(input.artists)&&input.artists.length===25,'Melbourne needs 25 artists.');
  const d={notice:clean(input.notice,280,'notice')};
