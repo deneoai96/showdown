@@ -46,7 +46,7 @@ test('an owner-bound stale tab cannot read, save, upload or publish under a diff
  const original=await (await e.get()).json();
  const draft=structuredClone(base.draft);draft.artists[0].notes='Synthetic unsaved draft';
  const params={expectedOwner:'Dene',version:base.version,artist:ids[0],draft,stage:'lineup',jpeg:'/9j/2Q==',revision:initialRevision};
- for(const action of ['load','save','upload','photo','past','publish','invite','accept','revoke','logout']){
+ for(const action of ['load','save','upload','photo','past','publish','publishProfiles','invite','accept','revoke','logout']){
   const result=await joel.call(action,params);
   assert.equal(result.status,409,action);
   assert.equal(result.data.code,'OWNER_CHANGED',action);
@@ -61,6 +61,91 @@ test('an owner-bound stale tab cannot read, save, upload or publish under a diff
  assert.equal(saved.status,200);
  assert.equal(saved.data.history[0].actor,'Dene');
  assert.equal(saved.data.draft.artists[0].notes,'Synthetic unsaved draft');
+});
+test('selected approved profile release preserves the public schedule, other artists and all private drafts',async()=>{
+ const e=env(),dene=await e.login(),joel=await e.login('Joel');
+ const initial=(await dene.call('load')).data;
+ const before=await (await e.get()).json(),poster=await (await e.get('/lineup.json')).json();
+ const draft=initial.draft;
+ const [a,b,c,d]=draft.artists;
+ const publicCard=before.artists.find(x=>x.id===a.id);
+ const photo=(await dene.call('upload',{jpeg:Buffer.from([255,216,255,1,255,217]).toString('base64')})).data.id;
+ Object.assign(a,{bio:'Approved synthetic bio',photo,credit:'Synthetic credit',photoOK:true,profileOK:true,notes:'PRIVATE',owner:'Joel',round:3,start:430,end:445,locked:true});
+ Object.assign(b,{bio:'Private newer bio',profileOK:false,round:4,instagram:'https://www.instagram.com/private_new/'});
+ Object.assign(c,{bio:'Approved but unselected',profileOK:true});
+ Object.assign(d,{name:'Private rename',nameOK:false});
+ draft.notice='PRIVATE NOTICE';
+ const saved=await joel.call('save',{version:initial.version,draft});
+ assert.equal(saved.status,200);
+ const version=saved.data.version;
+ for(const artists of [[],[b.id],[d.id],[a.id,a.id],['unknown'],a.id,[a.id,b.id]]){
+  const result=await dene.call('publishProfiles',{version,artists});
+  assert.equal(result.status,422,JSON.stringify(artists));
+ }
+ assert.equal((await dene.call('publishProfiles',{version:version-1,artists:[a.id]})).status,409);
+ assert.equal((await dene.call('publishProfiles',{version,artists:[a.id],stage:'times'})).status,422);
+ assert.deepEqual(await (await e.get()).json(),before);
+ const accepted=await dene.call('publishProfiles',{version,artists:[a.id]});
+ assert.equal(accepted.status,200);
+ const pub=await (await e.get()).json();
+ assert.equal(pub.revision,before.revision+1);
+ assert.equal(pub.stage,before.stage);assert.equal(pub.notice,before.notice);
+ assert.deepEqual(pub.artists.find(x=>x.id===a.id),{...publicCard,bio:a.bio,photo:site+'/api/portrait?id='+photo,credit:a.credit});
+ assert.deepEqual(pub.artists.filter(x=>x.id!==a.id),before.artists.filter(x=>x.id!==a.id));
+ assert.deepEqual(accepted.data.draft,saved.data.draft);
+ assert.deepEqual((await (await e.get('/lineup.json')).json()).artists,poster.artists);
+ assert.equal((await e.get('/api/portrait?id='+photo)).status,200);
+ assert.equal(accepted.data.history[0].released,1);
+ assert.match(accepted.data.history[0].action,/Published profiles/);
+ assert.equal((await dene.call('publishProfiles',{version:accepted.data.version,artists:[a.id]})).status,422);
+ assert.equal((await dene.call('publish',{version:accepted.data.version,stage:'hidden'})).status,200);
+ assert.equal((await dene.call('publishProfiles',{version:accepted.data.version+1,artists:[c.id]})).status,422);
+ assert.equal((await (await e.get()).json()).stage,'hidden');
+});
+test('selected profile release can never copy private round or time changes into a timed public revision',async()=>{
+ const e=env(),dene=await e.login();
+ const initial=(await dene.call('load')).data,d=initial.draft;
+ d.artists.forEach((a,i)=>a.round=Math.floor(i/5)+1);
+ d.artists=arrange(d).artists;
+ assert.equal((await dene.call('save',{version:initial.version,draft:d})).status,200);
+ const timed=await dene.call('publish',{version:initial.version+1,stage:'times'});
+ assert.equal(timed.status,200);
+ const past=timed.data.published;
+ const a=d.artists[0];a.city='Synthetic city';a.round=5;a.start=525;a.end=539;d.artists.reverse();d.notice='Private announcement';
+ const saved=await dene.call('save',{version:timed.data.version,draft:d});
+ assert.equal(saved.status,200);
+ const applied=await dene.call('publishProfiles',{version:saved.data.version,artists:[a.id]});
+ assert.equal(applied.status,200);
+ const updated=applied.data.published;
+ assert.deepEqual({...updated,revision:past.revision,publishedAt:past.publishedAt}, {...past,artists:past.artists.map(x=>x.id===a.id?{...x,city:a.city}:x)});
+ assert.deepEqual(applied.data.draft,saved.data.draft);
+});
+test('selected profile release refuses a partial link transfer, unapproved portrait or name change; preserves announced groups',async()=>{
+ const e=env(),dene=await e.login();
+ const initial=(await dene.call('load')).data,d=initial.draft;
+ d.artists.forEach((a,i)=>a.round=Math.floor(i/5)+1);
+ const grouped=await dene.call('save',{version:initial.version,draft:d});
+ const announced=await dene.call('publish',{version:grouped.data.version,stage:'rounds',releasedRounds:[2,4]});
+ assert.equal(announced.status,200);
+ const past=announced.data.published;
+ const [a,b,c,f]=d.artists;
+ const oldA=a.instagram,oldB=b.instagram;
+ a.instagram=oldB;b.instagram=oldA;
+ c.name='Synthetic corrected name';c.nameOK=true;
+ f.photo=(await dene.call('upload',{jpeg:Buffer.from([255,216,255,7,255,217]).toString('base64')})).data.id;
+ f.photoOK=false;f.bio='Private image review';
+ a.round=5;b.round=4;
+ const saved=await dene.call('save',{version:announced.data.version,draft:d});
+ assert.equal(saved.status,200);
+ for(const artists of [[a.id],[b.id],[c.id],[f.id]]){
+  assert.equal((await dene.call('publishProfiles',{version:saved.data.version,artists})).status,422,JSON.stringify(artists));
+ }
+ assert.deepEqual(await (await e.get()).json(),past);
+ const accepted=await dene.call('publishProfiles',{version:saved.data.version,artists:[a.id,b.id]});
+ assert.equal(accepted.status,200);
+ assert.deepEqual(accepted.data.published,{...past,revision:past.revision+1,publishedAt:accepted.data.published.publishedAt,
+  artists:past.artists.map(x=>x.id===a.id?{...x,instagram:oldB}:x.id===b.id?{...x,instagram:oldA}:x)});
+ assert.deepEqual(accepted.data.draft,saved.data.draft);
 });
 test('save, optimistic conflict, public releases, withdrawal, history, venue date rollover',async()=>{
  const e=env(),a=await e.login(),b=await e.login('Joel');
