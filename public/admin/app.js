@@ -114,6 +114,15 @@ function home(){
  const timesReady=d.artists.filter(a=>a.start!=null&&a.end!=null).length;
  const replies=d.artists.filter(a=>signalled(a)).length;
  const attention=(!namesReady?1:0)+(!profilesReady?1:0)+replies;
+ const ownerNames=['Dene','Joel'];
+ const ownerRows=ownerNames.map(owner=>{
+  const owned=d.artists.filter(a=>a.owner===owner);
+  const waiting=owned.filter(a=>signalled(a)).length;
+  const open=owned.filter(a=>!a.nameOK||!a.profileOK).length;
+  return [owner,owned.length,waiting,open];
+ });
+ const unassigned=d.artists.filter(a=>!a.owner).length;
+ const ownerCard=([owner,totalOwned,waiting,open])=>'<button class="owner-card" data-act="go" data-val="artists" aria-label="Open '+owner+' artists"><span class="eyebrow">'+owner+'</span><strong>'+totalOwned+'</strong><small>'+waiting+' replies · '+open+' approvals open</small><span aria-hidden="true">→</span></button>';
  const metric=(label,value,detail,action)=>'<button class="dash-metric" data-act="go" data-val="'+action+'"><span class="eyebrow">'+label+'</span><strong>'+value+'</strong><small>'+detail+'</small><span class="dash-arrow" aria-hidden="true">↗</span></button>';
  const action=(label,detail,target,kind='')=>'<button class="dash-action '+kind+'" data-act="go" data-val="'+target+'"><span><b>'+label+'</b><small>'+detail+'</small></span><span aria-hidden="true">→</span></button>';
  const readiness=[
@@ -133,7 +142,7 @@ function home(){
  (timesReady<total?action('Prepare set times',(total-timesReady)+' artists have no complete time','times'):'')+
  (!replies&&namesReady===total&&profilesReady===total&&roundsReady===total&&timesReady===total?action('Review the next release','Open the controlled publisher','publish','priority'):'')+
  '</section><section class="card stack tight"><div class="row"><div><span class="eyebrow">Release readiness</span><h2>Guest-facing checks</h2></div><span class="pill">'+readiness.filter(x=>x[3]).length+'/'+readiness.length+'</span></div><div class="readiness-list">'+readiness.map(([label,value,max,ok])=>'<div class="readiness-row"><span><b>'+label+'</b><small>'+value+' / '+max+'</small></span><span class="readiness-bar"><i style="width:'+Math.round(value/max*100)+'%"></i></span><strong class="'+(ok?'ready':'pending')+'">'+(ok?'Ready':'Open')+'</strong></div>').join('')+'</div><div class="buttons">'+btn('go','Open publisher','main','publish')+'<a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page ↗</a></div></section></div>'+
- '<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
+ '<section class="card owner-handoff"><div class="row"><div><span class="eyebrow">Two-owner handoff</span><h2>Keep Dene and Joel aligned</h2><p class="muted">Private queue counts only. Permissions and publication state stay unchanged.</p></div><span class="pill">'+unassigned+' unassigned</span></div><div class="owner-grid">'+ownerRows.map(ownerCard).join('')+'<button class="owner-card" data-act="go" data-val="artists" aria-label="Open unassigned artists"><span class="eyebrow">Unassigned</span><strong>'+unassigned+'</strong><small>Needs an owner before review</small><span aria-hidden="true">→</span></button></div></section>'+'<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
  }
  return;
  const total=d.artists.length,cleared=d.artists.filter(a=>a.nameOK).length,grouped=d.artists.filter(a=>a.round).length,
