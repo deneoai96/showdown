@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bulkPlan} from '../public/admin/bulk.js';
+import {bulkPlan,bulkRowReview} from '../public/admin/bulk.js';
 import {sanitise} from '../public/admin/model.js';
 
 function fixture(){
@@ -81,4 +81,60 @@ test('profile edits on a locked act keep its slot and do not count a pending app
  assert.equal(plan.changes[0].reset,false);
  assert.equal(plan.changes[0].slot,null);
  assert.deepEqual(plan.draft.artists[3],{...d.artists[3],city:'Updated'});
+});
+
+test('select changed rows only and keep unselected identities, approvals, private fields and slots',()=>{
+ const d=fixture();
+ Object.assign(d.artists[0],{round:1,start:420,end:435});
+ const before=structuredClone(d),plan=bulkPlan(d,'DJ 0\tNew city\t\t2\nDJ 1\tSecond city\nDJ 2\t\tNew genre');
+ assert.equal(plan.changes.length,3);
+ assert.throws(()=>plan.select(['unknown']),/eligible/);
+ assert.throws(()=>plan.select(['artist-1','artist-1']),/eligible/);
+ assert.equal(plan.select([]).draft,null);
+ const expected=structuredClone(before);
+ Object.assign(expected.artists[1],{city:'Second city',profileOK:false});
+ Object.assign(expected.artists[2],{genres:'New genre',profileOK:false});
+ const selected=plan.select(['artist-2','artist-1']);
+ assert.deepEqual(selected.errors,[]);
+ assert.deepEqual(selected.draft,expected);
+ assert.deepEqual(selected.changes.map(r=>r.id),['artist-1','artist-2']);
+ assert.deepEqual(d,before);
+ // The exposed preview and any applied result must not change later selections.
+ plan.draft.artists[1].city='Mutated preview';
+ selected.draft.artists[0].notes='Mutated result';
+ assert.deepEqual(plan.select(['artist-1','artist-2']).draft,expected);
+});
+
+test('selected full-round swaps remain atomic and never apply a partial overfilled round',()=>{
+ const d=fixture();
+ d.artists.forEach((a,i)=>a.round=Math.floor(i/5)+1);
+ Object.assign(d.artists[0],{start:420,end:435});
+ const before=structuredClone(d);
+ const plan=bulkPlan(d,'DJ 0\t\t\t2\nDJ 5\t\t\t1\nDJ 10\tCorrected');
+ for(const id of ['artist-0','artist-5']){
+  const invalid=plan.select([id,'artist-10']);
+  assert.equal(invalid.draft,null);
+  assert.match(invalid.errors[0].message,/would have 6 artists/);
+ }
+ const swap=plan.select(['artist-0','artist-5']);
+ assert.deepEqual(swap.errors,[]);
+ assert.equal(swap.draft.artists[0].round,2);
+ assert.equal(swap.draft.artists[5].round,1);
+ assert.equal(swap.draft.artists[0].start,undefined);
+ assert.deepEqual(swap.draft.artists[10],before.artists[10]);
+ assert.deepEqual(d,before);
+});
+
+test('open artist reviews protect deliberate profile edits but never lock private round-only moves',()=>{
+ const d=fixture(),plan=bulkPlan(d,'DJ 0\tUpdated\t\t2\nDJ 1\t\t\t3\nDJ 2\t\tCorrected');
+ const invites=[{artist:'artist-0',expires:123},{artist:'artist-1',suggestion:{city:'New'}},{artist:'artist-2',suggestion:{genres:'Other'}}];
+ const publicCards={artists:[{id:'artist-0',city:'Public city'},{id:'artist-2',genres:'Public genre'}]};
+ const [a,b,c]=plan.changes.map(row=>bulkRowReview(row,invites,publicCards));
+ assert.equal(a.blocked,true);
+ assert.equal(b.blocked,false);
+ assert.equal(c.blocked,true);
+ assert.deepEqual(a.publicFields,[{key:'city',value:'Public city'}]);
+ assert.deepEqual(b.publicFields,[]);
+ assert.deepEqual(c.publicFields,[{key:'genres',value:'Public genre'}]);
+ assert.equal(bulkRowReview(plan.changes[0],[],publicCards).blocked,false);
 });
