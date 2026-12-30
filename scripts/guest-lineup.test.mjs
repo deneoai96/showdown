@@ -207,3 +207,48 @@ test('a contradictory schedule stays unavailable until a newer release even afte
   const revised = {...conflict, revision:first.revision + 1};
   assert.deepEqual(track(listing, revised).release, decode(revised));
 });
+
+test('conflicting profile and round announcements are never accepted at an already observed revision', () => {
+  for (const stage of ['lineup', 'rounds', 'times']) {
+    for (const change of [
+      row => row.artists[0].bio = 'Different public artist bio',
+      row => row.artists[0].instagram = 'https://www.instagram.com/fixture_changed/',
+      row => row.artists[0].photo = 'https://showdownaus.com/api/portrait?id=' + 'b'.repeat(64),
+      row => row.notice = 'Different public notice',
+      row => row.artists[0].name = 'Different fixture name'
+    ]) {
+      const first = sample(stage), alternate = structuredClone(first), track = releaseTracker();
+      change(alternate);
+      assert.ok(track(listing, first).release);
+      // Even clearing the displayed cards after a network failure or event
+      // withdrawal cannot forget which content belonged to this revision.
+      assert.equal(track(listing, undefined).release, null);
+      assert.equal(track(null, undefined).status, 'withdrawn');
+      assert.deepEqual(track(listing, alternate), {listing, release:null, status:'unavailable'});
+      assert.equal(track(listing, first).release, null);
+      assert.equal(track(listing, alternate).release, null);
+      assert.ok(track(listing, {...alternate, revision:first.revision+1}).release);
+    }
+  }
+  const first = sample('rounds'), changed = structuredClone(first), track = releaseTracker();
+  [changed.artists[0].round, changed.artists[5].round] = [changed.artists[5].round, changed.artists[0].round];
+  assert.ok(track(listing, first).release);
+  assert.equal(track(listing, changed).release, null);
+  const stageTrack = releaseTracker(), lineup = sample('lineup');
+  const rounds = {...sample('rounds'),revision:lineup.revision,publishedAt:lineup.publishedAt};
+  assert.ok(stageTrack(listing,lineup).release);
+  assert.equal(stageTrack(listing,rounds).release,null);
+  assert.equal(stageTrack(listing,lineup).release,null);
+  assert.equal(stageTrack(listing,{...rounds,revision:lineup.revision+1}).release.stage,'rounds');
+});
+
+test('equivalent decoded feeds recover after failure or a whole-event mask at the same revision', () => {
+  const track = releaseTracker(), first = sample('lineup');
+  const equivalent = {...first, artists:[...first.artists].reverse().map(a=>({...a, unused:'ignored'}))};
+  assert.deepEqual(track(listing, first).release, decode(first));
+  assert.equal(track(listing, undefined).status, 'unavailable');
+  assert.deepEqual(track(listing, equivalent).release, decode(first));
+  const mask = {...sample('hidden'),revision:first.revision,publishedAt:first.publishedAt,eventWithdrawn:true};
+  assert.equal(track(listing, mask).status, 'withdrawn');
+  assert.deepEqual(track(listing, equivalent).release, decode(first));
+});
