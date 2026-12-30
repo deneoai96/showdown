@@ -244,7 +244,7 @@ function returnToRoster(id){
 }
 const profileInputs=a=>Object.entries(fields).filter(([k])=>k!=='credit').map(([k,max])=>['bio','listen'].includes(k)?'<label>'+esc(labels[k])+'<textarea rows="'+(k==='bio'?5:3)+'" name="'+k+'" maxlength="'+max+'">'+esc(a[k])+'</textarea></label>':input(labels[k],k,a[k],'maxlength="'+max+'" '+(k==='name'?'required':'')+(max===400?' type="url" placeholder="https://"':''))).join('');
 function profileForm(a,artist=false){
- return '<div class="editor"><form class="card stack tight" id="profile"><h3>Artist details</h3>'+profileInputs(a)+
+ return '<p id="editorOperation" role="status" aria-live="polite" hidden></p><div class="editor"><form class="card stack tight" id="profile"><h3>Artist details</h3>'+profileInputs(a)+
  '<section id="portrait" class="stack tight" aria-labelledby="portraitTitle"><h3 id="portraitTitle">Artist spotlight photo</h3>'+
  '<p class="muted">'+(artist?'Upload a photo for your profile and SHOWDOWN spotlight. The organisers review it before publication.':'Allow profile and image use below, then save the draft and review it in Publish. Only a published portrait can appear in spotlight exports.')+'</p>'+
  '<label>Choose a portrait<input type="file" id="file" accept="image/jpeg,image/png,image/webp" aria-describedby="fileHint"></label>'+
@@ -279,6 +279,23 @@ async function convert(file){
  throw Error('Choose a less detailed image.');
 }
 let photoId='',changedImage=false,reading=false;
+// An awaited request may replace this card or the entire saved draft. Keep the
+// exact submitted inputs immutable to user interaction until it resolves.
+// Unlike disabled form controls, inert inputs still belong to FormData.
+async function holdEditor(work){
+ const form=$('#profile'),status=$('#editorOperation');
+ if(!form)return work();
+ const wasInert=form.inert,wasBusy=form.getAttribute('aria-busy');
+ form.inert=true;form.setAttribute('aria-busy','true');
+ if(status){status.hidden=false;status.textContent='Working on this artist card. Please wait before editing.'}
+ try{return await work()}
+ finally{
+  form.inert=wasInert;
+  if(wasBusy===null)form.removeAttribute('aria-busy');else form.setAttribute('aria-busy',wasBusy);
+  if(status){status.textContent='';status.hidden=true}
+ }
+}
+const editorTransitions=new Set(['go','logout','refresh','discard','reload','save','back','reviewMove','edit','apply','applyNext','invite','revoke','suggestion','resumeSession']);
 async function bindProfile(a,provided=''){
  photoId=a.photo||'';picture=provided;changedImage=false;
  const f=$('#profile'),file=$('#file'),status=$('#permissionStatus');
@@ -1251,7 +1268,8 @@ async function action(key,v){
   const f=$('#profile');f.checkPermissions();if(!f.reportValidity())return;
   if(!f.elements.approve.checked){f.elements.approve.focus();throw Error('Confirm the current details before sending.')}
   const data=Object.fromEntries(new FormData(f));
-  await api('artistSubmit',{token:review,profile:profile({...data,photo:photoId}),jpeg:changedImage?picture:undefined,approve:!!data.approve});
+  const payload={token:review,profile:profile({...data,photo:photoId}),jpeg:changedImage?picture:undefined,approve:!!data.approve};
+  await holdEditor(()=>api('artistSubmit',payload));
   root.innerHTML='<div class="gate"><div>'+crest+'<h2>Details received</h2><p class="mt">Thanks. The organisers will review your card before publication.</p></div></div>';return;
  }
  case 'logout':if(dirty&&!confirm('Discard unsaved edits and sign out?'))return;await api('logout');gate();return;
@@ -1399,8 +1417,15 @@ async function action(key,v){
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return;
+ const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
  busy=true;b.disabled=true;
- try{await action(b.dataset.act,b.dataset.val)}
+ try{
+  // A newly selected portrait has not marked the editor dirty until decoding
+  // completes. Never let a clean-looking tab abandon the pending selection.
+  if(transition&&reading)throw Error('Wait for the image to finish.');
+  if(transition)await holdEditor(()=>action(key,b.dataset.val));
+  else await action(key,b.dataset.val);
+ }
  catch(ex){
   if(state&&(ex.status===401||ex.code==='OWNER_CHANGED')){
    sessionDialog(ex);
@@ -1411,7 +1436,11 @@ document.addEventListener('click',async e=>{
   }else if(state&&ex.status===409){
    modal('Saved draft changed', '<p>'+esc(ex.message)+'</p><p>Your copy can contain private notes. Store it securely.</p>'+btn('backup','Download my draft')+btn('reload','Reload saved version'));
   }else err(ex)
- }finally{busy=false;b.disabled=false}
+ }finally{
+  busy=false;b.disabled=false;
+  if((transition||key==='submitArtist')&&card?.isConnected&&b.isConnected&&!pop.open&&document.activeElement===document.body)
+   b.focus({preventScroll:true});
+ }
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
 pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
@@ -1419,7 +1448,7 @@ pop.addEventListener('close',()=>{linkValue='';if(!pop.open){pop.innerHTML='';re
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
  if(pendingSlot){focusArtist(pendingSlot.command.id);pendingSlot=null}}});
-addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+addEventListener('beforeunload',e=>{if(dirty||reading||$('#profile')?.inert){e.preventDefault();e.returnValue=''}});
 async function start(){
  if(review){
   try{await guestForm()}catch(ex){root.innerHTML='<div class="gate"><div>'+crest+'<h2>Artist review</h2><p class="mt">'+esc(ex.message)+'</p></div></div>'}

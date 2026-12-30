@@ -179,6 +179,36 @@ test('artist invitation is scoped, single-use, no notes or auto-publication',asy
  const dj=change.data.draft.artists[0];assert.equal(dj.name,'Updated');assert.equal(dj.profileOK,false);assert.equal(dj.round,undefined);
  assert.equal(change.data.published.artists[0].name,'BASSBREWER');
 });
+for(const action of ['invite','revoke'])test('artist reply committed after '+action+' preflight cannot be discarded by the stale owner transaction',async()=>{
+ const e=env(),dene=await e.login(),joel=await e.login('Joel'),artist=ids[0];
+ const created=await dene.call('invite',{artist,version:0}),token=created.data.secret;
+ const original=(await e.post('artistRead',{token})).data.profile;
+ const before=await (await e.get()).json();
+ // Pause the owner precisely after all reads, including the pending/reply
+ // preflight, but before the atomic version-checked mutation.
+ const batch=e.db.batch.bind(e.db);
+ e.db.batch=async items=>{
+  e.db.batch=batch;
+  const reply=await e.post('artistSubmit',{token,profile:{...original,bio:'Synthetic concurrent reply'},approve:true});
+  assert.equal(reply.status,200);
+  return batch(items);
+ };
+ const stale=await dene.call(action,{artist,version:created.data.version});
+ assert.equal(stale.status,409);
+ assert.equal(stale.data.secret,undefined);
+ const saved=(await joel.call('load')).data;
+ assert.equal(saved.version,created.data.version+1);
+ assert.deepEqual(saved.draft,created.data.draft);
+ assert.deepEqual(saved.published,before);
+ assert.equal(saved.invites.length,1);
+ assert.equal(saved.invites[0].suggestion.bio,'Synthetic concurrent reply');
+ assert.equal(saved.history[0].actor,'Artist');
+ assert.equal((await e.post('artistRead',{token})).status,403);
+ const applied=await joel.call('accept',{artist,version:saved.version,replyChoices:{bio:'artist'}});
+ assert.equal(applied.status,200);
+ assert.equal(applied.data.draft.artists[0].bio,'Synthetic concurrent reply');
+ assert.deepEqual(await (await e.get()).json(),before);
+});
 test('photos cannot be read until separately released and disappear on withdrawal',async()=>{
  const e=env(),a=await e.login(),d=(await a.call('load')).data.draft;
  const pic=await a.call('upload',{jpeg:'/9j/2Q=='});assert.equal(pic.status,200);

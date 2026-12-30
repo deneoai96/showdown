@@ -27,6 +27,7 @@ For a single-file demo, run `node tools/portable.mjs` and open `SHOWDOWN-Rehears
    - **Apply to draft** changes this tab only. Close the preview to cancel. Use **Save draft** separately to share the private draft with the other owner. Publishing remains a separate decision.
    - On one artist card, a name change clears name and profile approval. Replacing or removing a portrait or changing its credit clears image and profile approval. Other public edits clear profile approval. Private notes and the follow-up owner leave permissions alone.
    - Undoing a typo in the same open card restores approval only for the exact details last approved. Unticking a permission revokes it until you tick it again. Applying or leaving the card ends this undo window. Check the permissions before saving.
+   - Wait for a selected portrait to finish preparing before navigating, refreshing or creating/replacing a review link. During a request that can replace the open card, its inputs are temporarily locked so late edits cannot disappear when the response arrives. A failed request unlocks the same card with its local values and image intact. The artist's review form likewise locks the submitted values until a reply is received.
 2. Use **Create private link** for an optional DJ review. Copy the link once and share it privately with that artist only. It gives the holder access to the saved card for seven days or until one reply. Replacing it revokes the previous link. Artists must reconfirm if they edit the details after ticking the confirmation box. Review each reply against the original card and the latest saved draft. Organiser-only changes are preserved, artist-only changes can be accepted or declined, and conflicts require an explicit choice for each field. Portrait and credit are reviewed together. Applying choices closes the reply and updates only the private draft; existing approvals remain valid only for unchanged approval scopes. Review changed fields and image permission before publishing. Private notes and follow-up owners stay off guest pages.
 3. **Save draft** records private work. If someone changed the version, choose **Review changes**. Compare the values you started with, your edits and the saved values. Choose **Use mine** or **Use saved** for each conflicting field. Open **Other changes** to review independent edits. **Combine in this tab** creates a working copy. Review any permissions that need fresh approval, then select **Save draft** again. An artist reply still requires its own review. Closing the comparison leaves your edits in this tab.
    - If both schedules changed, review the orders, times and locks. To combine the other edits, explicitly accept the saved schedule and reapply local timing changes manually. **Download my draft** preserves a reference copy including private notes. Keep it confidential. It does not include image files.
@@ -104,6 +105,7 @@ python tools/qa/browser.py
 python tools/qa/draft-recovery.py
 python tools/qa/activity.py
 python tools/qa/selected-profile-restore.py
+python tools/qa/editor-inflight.py
 python tools/qa/bulk.py
 python tools/qa/permissions.py
 python tools/qa/release-links.py
