@@ -162,7 +162,7 @@ const checks=process.argv.includes('--expect-unavailable') ? hosts.map(host=>['U
      assert.equal(Number(icsHead.headers.get('content-length')),Buffer.byteLength(ics));
    }
    assert(page.includes('id="listing-notice"') && page.includes('class="profile-key"'));
-   assert(admin.includes('src="/admin/app.js"') && screen.includes('src="/screen/screen.js"'));
+   assert(/src="\/admin\/(?:bundles\/[a-f0-9]{64}\/admin\/start|app)\.js"/.test(admin) && screen.includes('src="/screen/screen.js"'));
    assert.notEqual(profiles.eventWithdrawn,true,'Event snapshot and guest feed disagree');
    const release=decodeLineup(profiles,event);
    assert.equal(feed.revision,release.revision,'Poster and showcase revision differ');
