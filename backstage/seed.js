@@ -1,5 +1,5 @@
 // The site's approved Melbourne release. Preserve its stable UUIDs and bookmarks.
-import source from '../data/melbourne-2027.json' with {type:'json'};
+import source from './roster.cjs';
 export const names=source.artists.map(a=>a.display_name);
 export const initialTime=Date.parse('2026-12-29T12:06:18Z');
 export const initialRevision=source.revision;

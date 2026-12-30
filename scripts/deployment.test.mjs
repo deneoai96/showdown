@@ -4,6 +4,14 @@ import {readFile} from 'node:fs/promises';
 import {handle} from '../backstage/server.js';
 import {checkLaunchFeeds,delegation,verifyAsset,verifyLaunchFiles} from './deployment.mjs';
 
+test('the Pages roster loads without JSON import attributes and matches the approved source',async()=>{
+  const seedSource=await readFile(new URL('../backstage/seed.js',import.meta.url),'utf8');
+  assert.doesNotMatch(seedSource,/\.json['"]\s+(?:with|assert)\s*\{/);
+  const {default:roster}=await import('../backstage/roster.cjs');
+  const approved=JSON.parse(await readFile(new URL('../data/melbourne-2027.json',import.meta.url)));
+  assert.deepEqual(roster,approved);
+});
+
 test('launch accepts the empty-desk projection only, never publishes or logs unexpected fields',async()=>{
   const db={statement(op){
     assert.equal(op,'publication');
