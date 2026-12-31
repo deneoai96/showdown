@@ -221,13 +221,77 @@ async function write(action,data={}){
  const result=await api(action,{version:state.version,...data});
  const secret=result.secret;update(result);return secret;
 }
+// A write may have committed even when the browser lost its response.
+// Keep the original version and all local fields until a complete, same-owner
+// snapshot is confirmed. Comparing the whole draft includes private notes.
+function sameDraftValue(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameDraftValue(a[k],b[k]));
+}
+function saveSnapshot(next,base){
+ checkOwnerSnapshot(next);
+ if(next.actor!==base.actor||next.version<base.version||next.published.revision<base.published.revision)
+  throw Error('Unexpected draft response.');
+}
+function uncertainSave(){
+ modal('Check draft save',
+  '<p id="saveCheckStatus" role="status">The save could not be confirmed. Your edits are still in this tab. Check the saved draft before trying again.</p>'+
+  btn('checkSave','Check saved draft','main')+
+  '<p class="muted">Checking only reads the saved draft. A downloaded copy may contain private notes. Keep it secure.</p>'+
+  '<div class="buttons">'+btn('backup','Download my draft')+btn('close','Keep editing')+'</div>');
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+async function checkDraftSave(){
+ const status=$('#saveCheckStatus'),base=state;
+ if(!status||!pop.open||!dirty||editing)return;
+ const active=()=>pop.open&&status.isConnected&&state===base;
+ status.textContent='Checking the saved draft…';
+ $('#modalmsg').textContent='';
+ let next;
+ try{
+  next=await api('load');
+  if(!active())return;
+  saveSnapshot(next,base);
+ }catch(ex){
+  if(!active())return;
+  if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+  status.textContent='Your edits are still in this tab.';
+  throw Error('Could not check the saved draft. Check your connection and try again.');
+ }
+ if(next.version===base.version){
+  status.textContent='The saved version has not advanced. Keep editing and choose Save draft when ready.';
+  return;
+ }
+ if(!sameDraftValue(next.draft,sanitise(d)))return compareDraft(next);
+ const id=page==='artists'&&$('#profile')?current:null;
+ const changed=next.published.revision!==base.published.revision;
+ update(next);
+ stage=state.published.stage==='hidden'?'lineup':state.published.stage;
+ groups=[...(state.published.releasedRounds||allGroups)];
+ pop.close();
+ if(id)returnToRoster(id);else {render();$('#savebar button')?.focus({preventScroll:true})}
+ notice('Your draft matches the saved version.'+(changed?' The public release also changed. Review the new preview.':' No second save was sent.'));
+}
 async function save(){
  const id=page==='artists'&&$('#profile')?current:null;
  const finish=()=>id?returnToRoster(id):render();
  if(editing)applyEditor();
  if(!dirty){finish();notice('No changes to save.');return}
  const clean=sanitise(d);
- await write('save',{draft:clean});finish();notice('Draft saved. Public release unchanged.');
+ let next;
+ try{
+  next=await api('save',{version:state.version,draft:clean});
+  saveSnapshot(next,state);
+  if(next.version!==state.version+1||!sameDraftValue(next.draft,clean)||
+     next.published.revision!==state.published.revision)return uncertainSave();
+ }catch(ex){
+  // Preserve explicit application errors, including version and permission failures.
+  if(ex.structured||ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+  return uncertainSave();
+ }
+ update(next);finish();notice('Draft saved. Public release unchanged.');
 }
 const navShort={home:'Home',artists:'Artists',rounds:'Rounds',times:'Times',publish:'Publish',studio:'Studio',history:'Activity'};
 function nav(){
@@ -1675,9 +1739,9 @@ function recoveryRow(change){
  const source={mine:'My edit',saved:'Saved edit',both:'Same edit'}[kind];
  return '<div class="tile"><b>'+esc(title)+'</b><small class="accent"> \u00b7 '+source+'</small><div>'+recoveryValue(key,kind==='saved'?saved:mine)+'</div></div>';
 }
-async function compareDraft(){
+async function compareDraft(checked){
  const base=state;
- const latest=await api('load');
+ const latest=checked||await api('load');
  if(!pop.open||base!==state)return;
  if(latest.actor!==base.actor||!Number.isSafeInteger(latest.version)||latest.version<=base.version)
   throw Error('Check the signed-in owner and draft version. Your local edits are still here.');
@@ -1836,6 +1900,7 @@ async function action(key,v){
   root.inert=true;
   try{if(editing)await prepareEditor();await save()}finally{root.inert=false}
   return;
+ case 'checkSave':await checkDraftSave();return;
  case 'compareDraft':await compareDraft();return;
  case 'combine':combineDraft();return;
  case 'resumeSession':await resumeSession();return;
@@ -1972,7 +2037,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert))pop.close();
+  if(b.dataset.act==='close'&&($('#saveCheckStatus')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 CHECKS = """
 activity-filters activity admin-bundle artist-link-retry artist-reply-merge
 artist-review-flow artist-unsent backup-recovery browser bulk-selection bulk
-calendar checkout draft-recovery editor-inflight feed-revision fit-review
+calendar checkout draft-recovery draft-save-recovery editor-inflight feed-revision fit-review
 live-browser-test owner-request-recovery owner-startup-retry owner-verified-binding owner-verify-recovery
 permissions portable portrait-batch portrait-read-retry portrait-replace
 print-schedule profile-import-browser release-links review-queues round-review
