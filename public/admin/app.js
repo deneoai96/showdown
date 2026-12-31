@@ -267,7 +267,7 @@ function profileForm(a,artist=false){
  '<div class="portrait-sample"><img id="portraitSample" alt="Square portrait preview" hidden><span id="portraitNote" role="status"></span></div>'+
  input(labels.credit,'credit',a.credit,'maxlength="'+fields.credit+'" autocomplete="off"')+btn('clearPhoto','Remove portrait')+'</section>'+
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
- (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+btn('submitArtist','Send for organiser review','main'):
+ (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p>'+btn('submitArtist','Send for organiser review','main'):
  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for profile and spotlight use','photoOK',a.photoOK)+
  '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+
  '<div class="buttons">'+btn('apply','Apply to draft','main')+
@@ -326,7 +326,13 @@ async function bindProfile(a,provided=''){
    pending.length?(review?'Details changed. Confirm the updated card before sending.':
    'Review required for '+pending.map(k=>labels[k]).join(', ')+'.'):'';
   if(status.textContent!==message)status.textContent=message;
-  if(review)return;
+  if(review){
+   dirty=changed;
+   const draftStatus=$('#artistDraftStatus');
+   const note=dirty?'Changes are only in this tab until you send them for organiser review.':'Review this card and send it when ready.';
+   if(draftStatus&&draftStatus.textContent!==note)draftStatus.textContent=note;
+   return;
+  }
   // A failed save can leave the form open over a newer in-memory draft.
   // Reapply it on retry even if all edits were reverted to the opening values.
   editing=byId(current)!==a||changed||values.owner!==a.owner||values.notes.normalize('NFC').trim()!==a.notes;
@@ -1528,7 +1534,9 @@ async function action(key,v){
   if(!f.elements.approve.checked){f.elements.approve.focus();throw Error('Confirm the current details before sending.')}
   const data=Object.fromEntries(new FormData(f));
   const payload={token:review,profile:profile({...data,photo:photoId}),jpeg:changedImage?picture:undefined,approve:!!data.approve};
-  await holdEditor(()=>api('artistSubmit',payload));
+  const receipt=await holdEditor(()=>api('artistSubmit',payload));
+  if(receipt?.ok!==true)throw Error('Could not confirm receipt. Your changes are still in this tab.');
+  dirty=false;changedImage=false;
   root.innerHTML='<div class="gate"><div>'+crest+'<h2>Details received</h2><p class="mt">Thanks. The organisers will review your card before publication.</p></div></div>';return;
  }
  case 'logout':if(dirty&&!confirm('Discard unsaved edits and sign out?'))return;await api('logout');gate();return;
