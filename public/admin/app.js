@@ -267,7 +267,7 @@ function profileForm(a,artist=false){
  '<div class="portrait-sample"><img id="portraitSample" alt="Square portrait preview" hidden><span id="portraitNote" role="status"></span></div>'+
  input(labels.credit,'credit',a.credit,'maxlength="'+fields.credit+'" autocomplete="off"')+btn('clearPhoto','Remove portrait')+'</section>'+
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
- (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p>'+btn('submitArtist','Send for organiser review','main'):
+ (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p><p id="artistReceiptStatus" role="status" hidden></p>'+btn('submitArtist','Send for organiser review','main'):
  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for profile and spotlight use','photoOK',a.photoOK)+
  '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+
  '<div class="buttons">'+btn('apply','Apply to draft','main')+
@@ -419,7 +419,27 @@ async function edit(id,source){
  if(source)await $('#profile').choosePhoto(source);
 }
 async function guestForm(){
- const r=await api('artistRead',{token:review});root.innerHTML='<main style="max-width:1100px;margin:auto;padding-top:34px">'+crest+'<h1 class="mt">Your artist card</h1><p class="lead mb">Check your Melbourne details and add a spotlight photo. The organisers review your submission before it goes public.</p>'+profileForm(r.profile,true)+'</main>';await bindProfile(r.profile,r.jpeg);
+ const r=await api('artistRead',{token:review});
+ if(!r?.profile||![...Object.keys(fields),'photo'].every(k=>typeof r.profile[k]==='string')||
+    typeof r.jpeg!=='string'||(r.profile.photo&&!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(r.jpeg))||
+    (!r.profile.photo&&r.jpeg))throw Error('Incomplete artist card.');
+ const card=profile(r.profile);
+ root.innerHTML='<main style="max-width:1100px;margin:auto;padding-top:34px">'+crest+'<h1 id="artistCardTitle" tabindex="-1" class="mt">Your artist card</h1><p class="lead mb">Check your Melbourne details and add a spotlight photo. The organisers review your submission before it goes public.</p>'+profileForm(card,true)+'</main>';
+ await bindProfile(card,r.jpeg);
+}
+// A private link is removed from the URL on startup. Recover a failed read
+// inside this tab without exposing the token or requiring a browser reload.
+async function openArtistReview(){
+ const retry=!!$('#artistReadError');
+ try{await guestForm();if(retry)$('#artistCardTitle')?.focus()}
+ catch(ex){
+  const closed=ex.status===403||ex.status===410;
+  const message=closed?'This private review link is unavailable.':ex.status===429?'Too many attempts. Wait before trying again.':'Could not open your artist card.';
+  root.innerHTML='<div class="gate"><div>'+crest+'<h2 id="artistReadError" tabindex="-1">Artist review</h2><p class="mt" role="status">'+message+'</p>'+
+   (closed?'<p>It may have expired, been replaced or already been used. If you have already sent a reply, confirm receipt with an organiser.</p>':
+   '<p>Keep this tab open to try again with the same private link. Nothing has been submitted.</p>'+btn('retryArtistRead','Try opening again','main full'))+'</div></div>';
+  $('#artistReadError').focus();
+ }
 }
 const roundChoices={'':'Unassigned',1:'Round 1',2:'Round 2',3:'Round 3',4:'Round 4',5:'Round 5'};
 let pendingSlot=null;
@@ -1525,6 +1545,7 @@ async function resumeSession(){
 }
 async function action(key,v){
  switch(key){
+ case 'retryArtistRead':if(review&&!$('#profile'))await openArtistReview();return;
  case 'close':pop.close();return;
  case 'gate':gate();return;
  case 'clearPhoto':$('#profile').clearPortrait();return;
@@ -1534,8 +1555,19 @@ async function action(key,v){
   if(!f.elements.approve.checked){f.elements.approve.focus();throw Error('Confirm the current details before sending.')}
   const data=Object.fromEntries(new FormData(f));
   const payload={token:review,profile:profile({...data,photo:photoId}),jpeg:changedImage?picture:undefined,approve:!!data.approve};
-  const receipt=await holdEditor(()=>api('artistSubmit',payload));
-  if(receipt?.ok!==true)throw Error('Could not confirm receipt. Your changes are still in this tab.');
+  try{
+   const receipt=await holdEditor(()=>api('artistSubmit',payload));
+   if(receipt?.ok!==true)throw Error('Could not confirm receipt. Your changes are still in this tab.');
+  }catch(ex){
+   const status=$('#artistReceiptStatus');
+   if(status){
+    status.hidden=false;
+    status.textContent=ex.status===403||ex.status===409||ex.status===410?
+     'This link can no longer accept changes. Your edits are still in this tab. If you already sent the card, confirm receipt with an organiser before using a replacement link.':
+     'Receipt could not be confirmed. The organisers may already have your card. Keep this tab open to retry when ready.';
+   }
+   throw ex;
+  }
   dirty=false;changedImage=false;
   root.innerHTML='<div class="gate"><div>'+crest+'<h2>Details received</h2><p class="mt">Thanks. The organisers will review your card before publication.</p></div></div>';return;
  }
@@ -1735,7 +1767,7 @@ pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const bulkClosed=!!
 addEventListener('beforeunload',e=>{if(dirty||reading||$('#profile')?.inert){e.preventDefault();e.returnValue=''}});
 async function start(){
  if(review){
-  try{await guestForm()}catch(ex){root.innerHTML='<div class="gate"><div>'+crest+'<h2>Artist review</h2><p class="mt">'+esc(ex.message)+'</p></div></div>'}
+  await openArtistReview();
   return;
  }
  try{await load()}catch(e){gate();if(e.status!==401)notice(e.message,true)}
