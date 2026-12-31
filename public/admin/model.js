@@ -17,6 +17,22 @@ export const iso=m=>new Date(startMs+m*60000).toISOString();
 export const clock=m=>Number.isInteger(m)?(Math.floor((m+1020)/60)%12||12)+':'+String(m%60).padStart(2,'0')+(Math.floor((m+1020)/60)%24<12?' am':' pm'):'Unset';
 export const stamp=m=>Number.isInteger(m)?clock(m)+(m>=420?' Sun':' Sat'):'Unset';
 export const media=id=>'https://showdownaus.com/api/portrait?id='+id;
+// This read-only summary never changes the draft or the release projection.
+export function profileContent(a,live){
+ const current=live?.stage==='hidden'?null:live?.artists?.find(p=>p.id===a.id);
+ const describe=(draftValue,publicValue,approved)=>{
+  const draft=!!draftValue, published=!!publicValue;
+  const matches=draft&&published&&draftValue===publicValue;
+  const label=!draft?(published?'Empty draft; public version retained':'Missing in draft'):
+   matches?(approved?'Public':'Public; approval needed'):
+   (approved?'Draft approved; not public':'Draft needs approval')+(published?'; public version retained':'');
+  return {draft,published,matches,approved:draft&&approved,label};
+ };
+ return {
+  bio:describe(a.bio?.trim(),current?.bio?.trim(),!!(a.nameOK&&a.profileOK)),
+  photo:describe(a.photo?media(a.photo):'',current?.photo,!!(a.nameOK&&a.profileOK&&a.photoOK))
+ };
+}
 export class Invalid extends Error {}
 function requireThat(ok,message){if(!ok)throw new Invalid(message)}
 function clean(s,max,key){

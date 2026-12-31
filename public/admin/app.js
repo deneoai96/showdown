@@ -4,7 +4,7 @@ import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublic
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan,backupDraftPlan} from './recovery.js';
-import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan} from './model.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan,profileContent} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -105,12 +105,13 @@ function render(){
 }
 const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
 const signalled=a=>!!inviteFor(a)?.suggestion;
-const reviewQueues={'':'All statuses',attention:'Needs attention',check:'Needs approval',name:'Name needs approval',profile:'Profile needs approval',reply:'Artist replied',waiting:'Waiting for artist',approved:'Profile approved',portrait:'Portrait approved',photo:'Portrait not approved'};
+const reviewQueues={'':'All statuses',attention:'Needs attention',check:'Needs approval',name:'Name needs approval',profile:'Profile needs approval',reply:'Artist replied',waiting:'Waiting for artist',approved:'Profile approved',portrait:'Portrait approved',photo:'Portrait not approved',missingPhoto:'Missing draft portrait',missingBio:'Missing draft bio',noLivePhoto:'No public portrait',noLiveBio:'No public bio'};
 const ownerQueues={'':'All owners',Dene:'Dene queue',Joel:'Joel queue',unassigned:'Unassigned',mine:'Assigned to me'};
 const queueMatches=(a,status)=>({
  '':true,attention:signalled(a)||!a.nameOK||!a.profileOK,check:!a.nameOK||!a.profileOK,
  name:!a.nameOK,profile:!a.profileOK,reply:signalled(a),waiting:!!inviteFor(a)&&!signalled(a),
- approved:a.profileOK,portrait:!!a.photo&&a.photoOK,photo:!a.photo||!a.photoOK
+ approved:a.profileOK,portrait:!!a.photo&&a.photoOK,photo:!a.photo||!a.photoOK,
+ missingPhoto:!a.photo,missingBio:!a.bio?.trim(),noLivePhoto:!profileContent(a,state.published).photo.published,noLiveBio:!profileContent(a,state.published).bio.published
 })[status]===true;
 const ownerMatches=(a,owner)=>!owner||(owner==='unassigned'?!a.owner:a.owner===(owner==='mine'?state.actor:owner));
 const queueTarget=(status='',owner='')=>'artists:'+status+':'+owner;
@@ -121,6 +122,10 @@ function home(){
  const namesReady=d.artists.filter(a=>a.nameOK).length;
  const profilesReady=d.artists.filter(a=>a.profileOK).length;
  const portraitsReady=d.artists.filter(a=>a.photo&&a.photoOK).length;
+ const missingPhotos=d.artists.filter(a=>queueMatches(a,'missingPhoto')).length;
+ const missingBios=d.artists.filter(a=>queueMatches(a,'missingBio')).length;
+ const publicPhotos=d.artists.filter(a=>!queueMatches(a,'noLivePhoto')).length;
+ const publicBios=d.artists.filter(a=>!queueMatches(a,'noLiveBio')).length;
  const roundsReady=d.artists.filter(a=>a.round).length;
  const timesReady=d.artists.filter(a=>a.start!=null&&a.end!=null).length;
  const replies=d.artists.filter(a=>signalled(a)).length;
@@ -145,16 +150,21 @@ function home(){
  ];
  $('#view').innerHTML='<section class="hero dashboard-hero"><div><span class="tag">SHOWDOWN / Organiser command centre</span><h1>Make the next move.</h1><p>Everything that needs attention before the next controlled release, in one place.</p></div><div class="dashboard-state"><span class="eyebrow">Public release</span><strong>'+esc(state.published.stage==='hidden'?'Private':'v'+state.published.revision)+'</strong><small>'+esc(stageTitle(state.published))+' · '+when(state.published.publishedAt)+'</small></div></section>'+
  '<section class="command-grid" aria-label="Backstage readiness">'+metric('Artists',total,'Confirmed roster',queueTarget())+metric('Needs attention',attention,'Artists with replies or approvals waiting',queueTarget('attention'))+metric('Portraits',portraitsReady,'of '+total+' approved for spotlight',queueTarget('portrait'))+metric('Set times',timesReady,'of '+total+' scheduled','times')+'</section>'+
- '<div class="dashboard-columns"><section class="card stack tight"><div class="row"><div><span class="eyebrow">Next actions</span><h2>Keep the release moving</h2></div><span class="pill">'+(attention||portraitsReady<total||roundsReady<total||timesReady<total?'Action needed':'Review ready')+'</span></div>'+
+ '<div class="dashboard-columns"><section class="card stack tight"><div class="row"><div><span class="eyebrow">Next actions</span><h2>Keep the release moving</h2></div><span class="pill">'+(attention||missingBios||portraitsReady<total||roundsReady<total||timesReady<total?'Action needed':'Review ready')+'</span></div>'+
  (replies?action('Review artist replies',replies+' private response'+(replies===1?'':'s')+' waiting',queueTarget('reply'),'priority'):'')+
  (namesReady<total?action('Clear name approvals',(total-namesReady)+' artist'+(total-namesReady===1?' needs':'s need')+' a name check',queueTarget('name'),'priority'):'')+
  (profilesReady<total?action('Complete profile review',(total-profilesReady)+' profile'+(total-profilesReady===1?' needs':'s need')+' organiser approval',queueTarget('profile')):'')+
  (portraitsReady<total?action('Review spotlight portraits',(total-portraitsReady)+' portrait'+(total-portraitsReady===1?' is':'s are')+' not approved',queueTarget('photo')):'')+
+ (missingPhotos?action('Find missing portraits',missingPhotos+' artists have no draft portrait',queueTarget('missingPhoto')):'')+
+ (missingBios?action('Find missing bios',missingBios+' artists have no draft bio',queueTarget('missingBio')):'')+
  (roundsReady<total?action('Assign rounds',(total-roundsReady)+' artists remain unassigned','rounds'):'')+
  (timesReady<total?action('Prepare set times',(total-timesReady)+' artists have no complete time','times'):'')+
  (!replies&&namesReady===total&&profilesReady===total&&roundsReady===total&&timesReady===total?action('Review the next release','Open the controlled publisher','publish','priority'):'')+
  '</section><section class="card stack tight"><div class="row"><div><span class="eyebrow">Release readiness</span><h2>Guest-facing checks</h2></div><span class="pill">'+readiness.filter(x=>x[3]).length+'/'+readiness.length+'</span></div><div class="readiness-list">'+readiness.map(([label,value,max,ok])=>'<div class="readiness-row"><span><b>'+label+'</b><small>'+value+' / '+max+'</small></span><span class="readiness-bar"><i style="width:'+Math.round(value/max*100)+'%"></i></span><strong class="'+(ok?'ready':'pending')+'">'+(ok?'Ready':'Open')+'</strong></div>').join('')+'</div><div class="buttons">'+btn('go','Open publisher','main','publish')+'<a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page ↗</a></div></section></div>'+
- '<section class="card owner-handoff"><div class="row"><div><span class="eyebrow">Two-owner handoff</span><h2>Keep Dene and Joel aligned</h2><p class="muted">Private queue counts only. Permissions and publication state stay unchanged.</p></div><span class="pill">'+unassigned+' unassigned</span></div><div class="owner-grid">'+ownerRows.map(ownerCard).join('')+'<button class="owner-card" data-act="go" data-val="'+queueTarget('','unassigned')+'" aria-label="Open unassigned artists"><span class="eyebrow">Unassigned</span><strong>'+unassigned+'</strong><small>Needs an owner before review</small><span aria-hidden="true">→</span></button></div></section>'+'<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
+ '<section class="card stack tight" aria-label="Artist profile content"><h2>Artist profile content</h2><p class="muted">'+(state.published.stage==='hidden'?'Lineup is private. No profiles are public.':'Counts reflect the saved public revision and current working draft.')+'</p>'+
+ action('Public portraits',publicPhotos+' of '+total+' public · '+(total-missingPhotos)+' in draft',queueTarget('noLivePhoto'))+
+ action('Public bios',publicBios+' of '+total+' public · '+(total-missingBios)+' in draft',queueTarget('noLiveBio'))+
+ '</section><section class="card owner-handoff"><div class="row"><div><span class="eyebrow">Two-owner handoff</span><h2>Keep Dene and Joel aligned</h2><p class="muted">Private queue counts only. Permissions and publication state stay unchanged.</p></div><span class="pill">'+unassigned+' unassigned</span></div><div class="owner-grid">'+ownerRows.map(ownerCard).join('')+'<button class="owner-card" data-act="go" data-val="'+queueTarget('','unassigned')+'" aria-label="Open unassigned artists"><span class="eyebrow">Unassigned</span><strong>'+unassigned+'</strong><small>Needs an owner before review</small><span aria-hidden="true">→</span></button></div></section>'+'<section class="card dashboard-foot"><div><span class="eyebrow">Recent activity</span><h2>Stay aligned</h2><p class="muted">Search owners, artists and releases from the activity log.</p></div>'+btn('go','Open activity','', 'history')+'</section>';
  }
  return;
  const total=d.artists.length,cleared=d.artists.filter(a=>a.nameOK).length,grouped=d.artists.filter(a=>a.round).length,
@@ -221,7 +231,10 @@ function queuedArtists(){
 function roster(){
  const list=queuedArtists();
  $('#rosterCount').textContent=list.length+' of '+d.artists.length+' artists';
- $('#roster').innerHTML=list.length?list.map(a=>'<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>').join(''):'<p class="muted">No artists match this queue. Change or clear the filters.</p>';
+ $('#roster').innerHTML=list.length?list.map(a=>{
+  const content=profileContent(a,state.published);
+  return '<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar" aria-hidden="true"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small><small>Portrait: '+esc(content.photo.label)+'</small><small>Bio: '+esc(content.bio.label)+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Profile approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>';
+ }).join(''):'<p class="muted">No artists match this queue. Change or clear the filters.</p>';
 }
 // Use roster order even when approving the current card removes it from the filter.
 function adjacentArtist(id,step){
