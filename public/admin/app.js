@@ -62,10 +62,10 @@ function gate(second=false,code=''){
   try{
    const r=await api(second?'verify':'login',fields);
    if(!second)gate(true,r.localCode||'');else {
-    if(r.ok!==true)throw Error('Could not confirm sign-in. Check the connection.');
+    if(r.ok!==true||!['Dene','Joel'].includes(r.actor))throw Error('Could not confirm sign-in. Check the connection.');
     // The code is already redeemed. Never leave a consumed code on screen
     // when the subsequent workspace read fails.
-    await openOwnerWorkspace(false,true);
+    await openOwnerWorkspace(false,r.actor);
    }
   }catch(e){
    if(!form.isConnected)return;
@@ -134,9 +134,12 @@ function mark(){
 function update(x){
  state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
 }
-async function load(allowOwnerChange=false,checkStartup=false){
- const next=await api('load',{},allowOwnerChange);
+async function load(allowOwnerChange=false,checkStartup=false,expectedActor=''){
+ const next=await api('load',expectedActor?{expectedOwner:expectedActor}:{},allowOwnerChange);
  if(checkStartup)checkOwnerSnapshot(next);
+ if(expectedActor&&next.actor!==expectedActor){
+  const e=Error('Owner changed.');e.code='OWNER_CHANGED';throw e;
+ }
  update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
 }
 // A partial response is not an empty workspace or an invitation to sign in.
@@ -161,21 +164,23 @@ function checkOwnerSnapshot(x){
     !live.releasedRounds.every(n=>allGroups.includes(n))))invalid();
 }
 let ownerLoading=false;
-function ownerLoadScreen(verified){
- root.innerHTML='<div class="gate"><div id="ownerLoad" data-verified="'+(verified?'yes':'no')+'">'+crest+
+function ownerLoadScreen(expectedActor){
+ root.innerHTML='<div class="gate"><div id="ownerLoad" data-actor="'+esc(expectedActor)+'">'+crest+
   '<h1 id="ownerLoadTitle" tabindex="-1">Backstage</h1><p id="ownerLoadStatus" role="status" aria-live="polite"></p>'+
-  btn('retryOwnerLoad','Retry connection','main full','','id="ownerLoadRetry" hidden aria-describedby="ownerLoadStatus"')+'</div></div>';
+  btn('retryOwnerLoad','Retry connection','main full','','id="ownerLoadRetry" hidden aria-describedby="ownerLoadStatus"')+
+  (expectedActor?btn('restartOwnerLoad','Start again','full','','id="ownerLoadRestart" hidden'):'')+'</div></div>';
 }
-async function openOwnerWorkspace(retrying=false,verified=false){
+async function openOwnerWorkspace(retrying=false,expectedActor=''){
  if(ownerLoading||state||review)return;
  ownerLoading=true;
- if(!$('#ownerLoad'))ownerLoadScreen(verified);
- verified=$('#ownerLoad').dataset.verified==='yes';
- const status=$('#ownerLoadStatus'),button=$('#ownerLoadRetry');
- button.disabled=true;
+ if(!$('#ownerLoad'))ownerLoadScreen(expectedActor);
+ expectedActor=$('#ownerLoad').dataset.actor;
+ const verified=!!expectedActor;
+ const status=$('#ownerLoadStatus'),button=$('#ownerLoadRetry'),restart=$('#ownerLoadRestart');
+ button.disabled=true;if(restart)restart.disabled=true;
  status.textContent='Checking your current sign-in and saved workspace. No new sign-in code is being sent.';
  try{
-  page='home';await load(false,true);
+  page='home';await load(false,true,expectedActor);
   if(retrying||verified){const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  }catch(e){
   // Only an explicit application authentication failure opens the OTP gate.
@@ -187,12 +192,13 @@ async function openOwnerWorkspace(retrying=false,verified=false){
    if(retrying||verified)$('[name=email]')?.focus({preventScroll:true});
    return;
   }
-  if(!status.isConnected)ownerLoadScreen(verified);
-  $('#ownerLoadStatus').textContent=(e.status===429?'Too many checks. Wait a little before retrying.':'Could not open your workspace. Your sign-in may still be valid.')+
+  if(!status.isConnected)ownerLoadScreen(expectedActor);
+  $('#ownerLoadStatus').textContent=(verified&&e.code==='OWNER_CHANGED'?'The current sign-in or workspace response belongs to a different owner than the verified code. Retry after restoring your original sign-in, or start again.':e.status===429?'Too many checks. Wait a little before retrying.':'Could not open your workspace. Your sign-in may still be valid.')+
    ' No new sign-in code has been sent.';
   const retry=$('#ownerLoadRetry');retry.hidden=false;retry.disabled=false;
+  const startAgain=$('#ownerLoadRestart');if(startAgain){startAgain.hidden=false;startAgain.disabled=false}
   if(retrying)retry.focus({preventScroll:true});else $('#ownerLoadTitle').focus({preventScroll:true});
- }finally{ownerLoading=false;if(button.isConnected)button.disabled=false}
+ }finally{ownerLoading=false;if(button.isConnected)button.disabled=false;if(restart?.isConnected)restart.disabled=false}
 }
 async function write(action,data={}){
  const result=await api(action,{version:state.version,...data});
@@ -1713,6 +1719,7 @@ async function resumeSession(){
 async function action(key,v){
  switch(key){
  case 'retryOwnerLoad':if(!review&&$('#ownerLoad'))await openOwnerWorkspace(true);return;
+ case 'restartOwnerLoad':if(!ownerLoading&&!review&&$('#ownerLoad')?.dataset.actor){gate();$('[name=email]')?.focus({preventScroll:true})}return;
  case 'checkVerifySession':await checkVerifySession();return;
  case 'continueVerifiedSession':await continueVerifiedSession(v);return;
  case 'retryExistingCode':if($('#verifyRecovery')?.dataset.unsigned==='yes'){gate(true);$('[name=code]')?.focus({preventScroll:true})}return;

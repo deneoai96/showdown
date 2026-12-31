@@ -168,6 +168,7 @@ try {
    const token=await post('login',{email});
    assert.ok(sent?.to===email.toLowerCase());
    const session=await post('verify',{code:sent.code},token.cookie);
+   assert.equal(session.actor,owner);assert.equal(session.ok,true);
    accounts[owner]=session.cookie;
    await post('verify',{code:sent.code},token.cookie,401);
    const s=await post('load',{},session.cookie);

@@ -63,7 +63,11 @@ async function verify(db,r,b){
   ps(db,'clearCode',id,proof)
  ]);
  if(!result[1].results.length)abort(401,'This code is incorrect, expired or already used.');
- return ok({ok:true},200,{'Set-Cookie':cookie('session',session,28800)});
+ // Bind the acknowledgement to the owner that redeemed this challenge,
+ // not to whatever session cookie a different browser tab may install later.
+ const actor=result[1].results[0].actor;
+ if(!['Dene','Joel'].includes(actor))abort(503,'Could not confirm sign-in. Check the connection.');
+ return ok({ok:true,actor},200,{'Set-Cookie':cookie('session',session,28800)});
 }
 async function snapshot(db,actor){
  const [s,h,i]=await db.batch([ps(db,'desk'),

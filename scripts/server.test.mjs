@@ -21,9 +21,10 @@ function env(){
   const email=actor+'@example.invalid';
   owners.set(createHash('sha256').update(email.toLowerCase()).digest('hex'),actor);
   const request=await post('login',{email});
+  assert.deepEqual(request.data,{ok:true});
   const challenge=request.cookie,code=sent.at(-1).code;
   const verified=await post('verify',{code},challenge);
-  assert.equal(verified.status,200);const session=verified.cookie;
+  assert.equal(verified.status,200);assert.deepEqual(verified.data,{ok:true,actor});const session=verified.cookie;
   return {session,challenge,code,call:(action,data)=>post(action,data,session)};
  }
  return {db,post,get,sent,login,withdraw(){visible=false}};
@@ -60,8 +61,9 @@ test('artist receipt remains read-only after acceptance, revocation and expiry',
 });
 test('unknown login, browser binding, single use, origin, logout and lockout',async()=>{
  const e=env();assert.equal((await e.post('load')).status,401);
- await e.post('login',{email:'fiction@example.invalid'});assert.equal(e.sent.length,0);
- const a=await e.login();assert.equal((await e.post('verify',{code:a.code},a.challenge)).status,401);
+ assert.deepEqual((await e.post('login',{email:'fiction@example.invalid'})).data,{ok:true});assert.equal(e.sent.length,0);
+ const a=await e.login();const replay=await e.post('verify',{code:a.code},a.challenge);
+ assert.equal(replay.status,401);assert.equal(replay.data.actor,undefined);assert.equal(replay.cookie,'');
  assert.equal((await e.post('load',{},a.session,'https://example.invalid')).status,403);
  assert.equal((await a.call('load')).data.actor,'Dene');
  const b=await e.post('login',{email:'dene@example.invalid'});
