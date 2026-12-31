@@ -28,7 +28,9 @@ def exercise(browser, site, width, mode):
                 if fault == 'committed':
                     res = r.fetch()
                     assert res.status == 200
-                    return r.fulfill(response=res, json={})
+                    # A legacy successful acknowledgement lacks the actor and
+                    # must also enter explicit recovery before any load.
+                    return r.fulfill(response=res, json={'ok': True} if width == 1440 else {})
                 if fault == 'held':
                     held.append(r)
                     return

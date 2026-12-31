@@ -153,7 +153,9 @@ async function login(email) {
   const {code, to} = messages.at(-1);
   assert.equal(to, email);
   await post('verify', {code}, '', 401);
-  const session = (await post('verify', {code}, challenge)).cookie;
+  const verified = await post('verify', {code}, challenge);
+  assert.deepEqual(verified.body,{ok:true,actor:accounts.get(email)});
+  const session = verified.cookie;
   assert.ok(session?.startsWith('__Host-sd-session='));
   await post('verify', {code}, challenge, 401);
   const call = (action, fields, status) => post(action, fields, session, status);
