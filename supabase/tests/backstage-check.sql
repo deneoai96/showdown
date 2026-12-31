@@ -12,6 +12,7 @@ with event_check as (
   from public.showdown_events where slug = 'melbourne-2027' and published
 ), expected(name) as (
   values ('gate'), ('desk'), ('history'), ('invites'), ('media'), ('challenges'), ('sessions'), ('limits')
+  union all select 'receipts' where to_regclass('showdown_backstage.receipts') is not null
 ), inventory as (
   select c.oid, c.relname, c.relrowsecurity,
     exists (

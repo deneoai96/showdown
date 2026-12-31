@@ -333,7 +333,7 @@ function profileForm(a,artist=false){
  '<button type="button" id="portraitRetry" hidden aria-describedby="portraitNote">Retry portrait</button>'+
  input(labels.credit,'credit',a.credit,'maxlength="'+fields.credit+'" autocomplete="off"')+btn('clearPhoto','Remove portrait')+'</section>'+
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
- (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p><p id="artistReceiptStatus" role="status" hidden></p>'+btn('submitArtist','Send for organiser review','main'):
+ (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p><p id="artistReceiptStatus" role="status" hidden></p><div id="artistReceiptControls" hidden>'+btn('checkArtistReceipt','Check receipt','','','aria-describedby="artistReceiptStatus"')+'</div>'+btn('submitArtist','Send for organiser review','main'):
  '<h3 class="mt">Release permissions</h3>'+check('Cleared to announce this name','nameOK',a.nameOK)+check('Publish the profile fields and links','profileOK',a.profileOK)+check('Image and credit cleared for profile and spotlight use','photoOK',a.photoOK)+
  '<h3 class="mt">Organiser only</h3><label>Follow-up owner'+select('owner',{'':'Unassigned',Dene:'Dene',Joel:'Joel'},a.owner)+'</label>'+input('Internal notes','notes',a.notes,'maxlength="500"')+profileFiles(a.notes)+
  '<div class="buttons">'+btn('apply','Apply to draft','main')+
@@ -530,9 +530,32 @@ async function openArtistReview(){
   const closed=ex.status===403||ex.status===410;
   const message=closed?'This private review link is unavailable.':ex.status===429?'Too many attempts. Wait before trying again.':'Could not open your artist card.';
   root.innerHTML='<div class="gate"><div>'+crest+'<h2 id="artistReadError" tabindex="-1">Artist review</h2><p class="mt" role="status">'+message+'</p>'+
-   (closed?'<p>It may have expired, been replaced or already been used. If you have already sent a reply, confirm receipt with an organiser.</p>':
+   (closed?'<p>It may have expired, been replaced or already been used. Check whether a reply was received for this link, without reopening the card.</p><p id="artistReceiptStatus" role="status"></p>'+btn('checkArtistReceipt','Check receipt','main full','','aria-describedby="artistReceiptStatus"'):
    '<p>Keep this tab open to try again with the same private link. Nothing has been submitted.</p>'+btn('retryArtistRead','Try opening again','main full'))+'</div></div>';
   $('#artistReadError').focus();
+ }
+}
+// Check only acknowledgement, not private profile details. The link remains
+// single-use and an affirmative receipt does not identify which edits were sent.
+async function checkArtistReceipt(){
+ const status=$('#artistReceiptStatus');
+ if(!review||!status)return;
+ status.hidden=false;status.textContent='Checking receipt...';
+ try{
+  const r=await api('artistReceipt',{token:review});
+  if(typeof r?.received!=='boolean')throw Error('Incomplete receipt response.');
+  if(r.received){
+   status.textContent=$('#profile')?
+    'A reply for this link was received. This does not identify which version was received. Your edits remain in this tab. Confirm any further changes with an organiser.':
+    'A reply for this link was received. The organisers will review it. This does not identify which version was received or confirm publication.';
+   const submit=$('[data-act=submitArtist]');
+   if(submit)submit.disabled=true;
+   const check=$('[data-act=checkArtistReceipt]');
+   if(check)check.hidden=true;
+   status.tabIndex=-1;status.focus();
+  }else status.textContent='No receipt could be confirmed. The link may be unused, expired or older than receipt tracking. If you have sent a reply, confirm with an organiser.';
+ }catch{
+  status.textContent='Receipt check unavailable. Keep this tab open and try checking again. Do not assume your reply failed.';
  }
 }
 const roundChoices={'':'Unassigned',1:'Round 1',2:'Round 2',3:'Round 3',4:'Round 4',5:'Round 5'};
@@ -1641,6 +1664,7 @@ async function action(key,v){
  switch(key){
  case 'retryOwnerLoad':if(!review&&$('#ownerLoad'))await openOwnerWorkspace(true);return;
  case 'retryArtistRead':if(review&&!$('#profile'))await openArtistReview();return;
+ case 'checkArtistReceipt':await checkArtistReceipt();return;
  case 'close':pop.close();return;
  case 'gate':gate();return;
  case 'clearPhoto':$('#profile').clearPortrait();return;
@@ -1657,9 +1681,10 @@ async function action(key,v){
    const status=$('#artistReceiptStatus');
    if(status){
     status.hidden=false;
+    $('#artistReceiptControls').hidden=false;
     status.textContent=ex.status===403||ex.status===409||ex.status===410?
      'This link can no longer accept changes. Your edits are still in this tab. If you already sent the card, confirm receipt with an organiser before using a replacement link.':
-     'Receipt could not be confirmed. The organisers may already have your card. Keep this tab open to retry when ready.';
+     'Receipt could not be confirmed. The organisers may already have your card. Keep this tab open and check receipt before retrying.';
    }
    throw ex;
   }

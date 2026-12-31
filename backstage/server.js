@@ -113,6 +113,10 @@ async function artistAction(db,b,r){
  await limit(db,'artist/'+await sha(r.headers.get('CF-Connecting-IP')||'local'),40,900);
  if(!hashOk(b.token))abort(403,'Link invalid.');
  const hash=await sha(b.token),now=Date.now();
+ if(b.action==='artistReceipt'){
+  const receipt=await ps(db,'receipt',hash,now).first();
+  return ok({received:receipt?.received===true||receipt?.received===1});
+ }
  const inv=await ps(db,'review',hash,now).first();
  if(!inv)abort(403,'This private link has expired, was replaced or has already been used.');
  const a=JSON.parse(inv.baseline);
@@ -132,7 +136,7 @@ async function artistAction(db,b,r){
 async function admin(db,r,b,send){
  if(b.action==='login')return start(db,r,b,send);
  if(b.action==='verify')return verify(db,r,b);
- if(b.action==='artistRead'||b.action==='artistSubmit')return artistAction(db,b,r);
+ if(b.action==='artistRead'||b.action==='artistSubmit'||b.action==='artistReceipt')return artistAction(db,b,r);
  const sess=cookieValue(r,'session'),hash=await sha(sess);
  const actor=hashOk(sess)&&(await ps(db,'session',hash,Date.now()).first())?.actor;
  if(!actor)abort(401,'Sign in to open Backstage.');

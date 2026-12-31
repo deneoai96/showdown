@@ -18,7 +18,7 @@ def exercise(browser, width, closed):
                                   service_workers='block', reduced_motion='reduce')
     page = context.new_page()
     page.set_default_timeout(5000)
-    reads, writes, errors = [], [], []
+    reads, writes, checks, errors = [], [], [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     def intercept(route):
         req = route.request
@@ -41,6 +41,16 @@ def exercise(browser, width, closed):
                 if len(reads) == 3:
                     return route.fulfill(status=429, json={'error': 'Too many attempts'})
                 return route.fulfill(json={'profile': PROFILE, 'jpeg': ''})
+            if data['action'] == 'artistReceipt':
+                assert set(data) == {'action', 'token'}
+                checks.append(data)
+                if closed:
+                    return route.fulfill(json={'received': len(checks) > 1})
+                if len(checks) == 1:
+                    return route.abort('failed')
+                if len(checks) == 2:
+                    return route.fulfill(json={'received': 'true'})
+                return route.fulfill(json={'received': len(checks) > 3})
             assert data['action'] == 'artistSubmit'
             writes.append(data)
             if len(writes) == 1:
@@ -63,6 +73,13 @@ def exercise(browser, width, closed):
         expect(page.get_by_text('This private review link is unavailable.', exact=True)).to_be_visible()
         expect(retry).to_have_count(0)
         assert len(reads) == 1 and not writes
+        check = page.get_by_role('button', name='Check receipt')
+        check.click()
+        expect(page.locator('#artistReceiptStatus')).to_contain_text('No receipt could be confirmed')
+        check.click()
+        expect(page.locator('#artistReceiptStatus')).to_contain_text('A reply for this link was received')
+        expect(page.locator('#profile')).to_have_count(0)
+        assert len(checks) == 2 and not writes
     else:
         for n in range(1, 4):
             expect(retry).to_be_enabled()
@@ -82,11 +99,24 @@ def exercise(browser, width, closed):
         status = page.locator('#artistReceiptStatus')
         expect(status).to_contain_text('may already have your card')
         expect(submit).to_be_enabled()
+        check = page.get_by_role('button', name='Check receipt')
+        check.click()
+        expect(status).to_contain_text('Receipt check unavailable')
+        check.click()
+        expect(status).to_contain_text('Receipt check unavailable')
+        check.click()
+        expect(status).to_contain_text('No receipt could be confirmed')
+        assert len(writes) == 1
         submit.click()
         expect(status).to_contain_text('confirm receipt with an organiser')
+        check.click()
+        expect(status).to_contain_text('A reply for this link was received')
+        expect(status).to_contain_text('does not identify which version')
+        expect(submit).to_be_disabled()
         expect(page.locator('[name=bio]')).to_have_value('Edited fixture bio')
         expect(page.locator('[name=approve]')).to_be_checked()
         assert len(writes) == 2 and writes[0] == writes[1]
+        assert len(checks) == 4
         assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
         expect(page.get_by_role('heading', name='Details received')).to_have_count(0)
     assert page.url == BASE and TOKEN not in page.content()

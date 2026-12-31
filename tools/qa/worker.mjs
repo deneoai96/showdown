@@ -122,7 +122,7 @@ const sim=new Miniflare(convertV4MiniflareOptions({workers:[{name:"showdown",mod
  bindings:{...(postgres?{SHOWDOWN_BACKSTAGE_KEY:postgres.key}:{}),RESEND_API_KEY:'re_offline',SUPABASE_URL:'https://tnagrhznsoieoqozeycw.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_dummy'},
  outboundService:async req=>{
   const u=new URL(req.url);
-  if(postgres&&u.host==='tnagrhznsoieoqozeycw.supabase.co'&&u.pathname==='/rest/v1/rpc/showdown_backstage_v1'){
+  if(postgres&&u.host==='tnagrhznsoieoqozeycw.supabase.co'&&['/rest/v1/rpc/showdown_backstage_v1','/rest/v1/rpc/showdown_backstage_receipt_v1'].includes(u.pathname)){
    if(fault==='invalid-publication')return Response.json([{results:[null]}]);
    return postgres.process(req);
   }
@@ -180,10 +180,13 @@ try {
  const artist=initial.draft.artists[0].id;
  const invite=await post('invite',{artist,version:0},Dene);
  const token=invite.secret;
+ assert.equal((await post('artistReceipt',{token})).received,false);
  const reply=await post('artistRead',{token});
  await post('artistSubmit',{token,profile:{...reply.profile,city:'Melbourne'},approve:true});
+ assert.equal((await post('artistReceipt',{token})).received,true);
  await post('artistRead',{token},'',403);
  const approved=await post('accept',{artist,version:2},Joel);
+ assert.equal((await post('artistReceipt',{token})).received,true);
  const draft=approved.draft;
  draft.artists.forEach((a,i)=>{a.round=1+Math.floor(i/5);a.notes='PRIVATE';});
  draft.artists=arrange(draft).artists;

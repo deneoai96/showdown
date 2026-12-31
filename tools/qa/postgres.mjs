@@ -70,6 +70,17 @@ globalThis.fetch = async (input, init) => {
       });
       return Response.json(result);
     }
+    if (req.method === 'POST' && req.url === rest + 'rpc/showdown_backstage_receipt_v1') {
+      assert.equal(headers['x-showdown-backstage'],env.SHOWDOWN_BACKSTAGE_KEY);
+      const body=await req.json();
+      assert.deepEqual(Object.keys(body),['p_hash']);
+      const result=await db.transaction(async tx=>{
+        await tx.exec('SET LOCAL ROLE anon');
+        await tx.query("SELECT set_config('request.headers',$1,true)",[JSON.stringify(headers)]);
+        return (await tx.query('SELECT public.showdown_backstage_receipt_v1($1) AS result',[body.p_hash])).rows[0].result;
+      });
+      return Response.json(result);
+    }
     throw Error('Unrecognised outbound request blocked by offline QA.');
   } catch (error) {
     // Do not include query arguments, cookies, email bodies or fixture codes.
@@ -86,7 +97,7 @@ async function setup() {
   await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
   const directory = join(root, 'supabase/migrations');
   const files = await readdir(directory);
-  for (const suffix of ['_showdown_events.sql', '_showdown_backstage.sql']) {
+  for (const suffix of ['_showdown_events.sql', '_showdown_backstage.sql','_showdown_artist_receipts.sql']) {
     const found = files.filter(f => f.endsWith(suffix));
     assert.equal(found.length, 1, 'Expected one local ' + suffix + ' migration');
     const sql = await readFile(join(directory, found[0]), 'utf8');
@@ -99,6 +110,15 @@ async function setup() {
     await tx.query('SELECT public.showdown_backstage_v1($1::jsonb)', [JSON.stringify([{op:'publication',args:[]}])]);
   }), {code:'42501'}, 'The new gate must start closed');
   await db.query('INSERT INTO showdown_backstage.gate(key_sha256) VALUES ($1)', [digest(env.SHOWDOWN_BACKSTAGE_KEY)]);
+  const receiptCheck=await readFile(join(root,'supabase/tests/artist-receipts-check.sql'),'utf8');
+  assert.ok(Object.values((await db.query(receiptCheck)).rows[0]).every(x=>x===true));
+  for(const [role,header] of [['anon',{}],['anon',{'x-showdown-backstage':'0'.repeat(64)}],['authenticated',{'x-showdown-backstage':env.SHOWDOWN_BACKSTAGE_KEY}],['service_role',{'x-showdown-backstage':env.SHOWDOWN_BACKSTAGE_KEY}]]){
+   await assert.rejects(db.transaction(async tx=>{
+    await tx.exec('SET LOCAL ROLE '+role);
+    await tx.query("SELECT set_config('request.headers',$1,true)",[JSON.stringify(header)]);
+    await tx.query('SELECT public.showdown_backstage_receipt_v1($1)',['a'.repeat(64)]);
+   }),{code:'42501'});
+  }
   const {owners} = await import('../../backstage/owners.js');
   owners.clear();
   for (const [email, actor] of accounts) owners.set(digest(email), actor);
@@ -163,11 +183,13 @@ async function exercise() {
   assert.equal(invite.version, 1);
   const token = invite.secret;
   assert.equal(token.length, 64);
+  assert.deepEqual((await post('artistReceipt',{token})).body,{received:false});
   const {profile} = (await post('artistRead', {token})).body;
   assert.equal(profile.notes, undefined);
   assert.equal(profile.round, undefined);
   const suggestion = {token, approve:true, profile:{...profile, city:'Unapproved city', notes:'Private injection', round:4, profileOK:true}};
   await post('artistSubmit', suggestion);
+  assert.deepEqual((await post('artistReceipt',{token})).body,{received:true});
   await post('artistSubmit', suggestion, '', 403);
   await post('artistRead', {token}, '', 403);
   const inbox = (await joel('load')).body;
@@ -177,6 +199,10 @@ async function exercise() {
   const accepted = (await joel('accept', {artist, version:inbox.version})).body;
   assert.equal(accepted.version, 3);
   assert.equal(accepted.invites.length, 0);
+  assert.deepEqual((await post('artistReceipt',{token})).body,{received:true});
+  assert.deepEqual((await post('artistReceipt',{token:'f'.repeat(64)})).body,{received:false});
+  await db.query('UPDATE showdown_backstage.receipts SET expires=$1 WHERE hash=$2',[Date.now()-1,digest(token)]);
+  assert.deepEqual((await post('artistReceipt',{token})).body,{received:false});
   const draft = accepted.draft;
   const edited = draft.artists.find(a=>a.id === artist);
   assert.equal(edited.city, suggestion.profile.city);
@@ -272,6 +298,12 @@ async function exercise() {
   assert.equal(messages.length, 2);
   assert.ok(rpcCount > 0 && eventCount > 0);
   console.log('PASS release history and independent session logout');
+  const prior=(await db.query('SELECT version,draft,published FROM showdown_backstage.desk')).rows;
+  await db.exec(await readFile(join(root,'supabase/tests/artist-receipts-rollback.sql'),'utf8'));
+  assert.equal((await db.query("SELECT to_regclass('showdown_backstage.receipts') AS receipts")).rows[0].receipts,null);
+  assert.deepEqual((await db.query('SELECT version,draft,published FROM showdown_backstage.desk')).rows,prior);
+  assert.equal((await db.query("SELECT to_regprocedure('public.showdown_backstage_v1(jsonb)') IS NOT NULL AS intact")).rows[0].intact,true);
+  console.log('PASS isolated receipt migration rollback preserves original Backstage data and RPC');
   console.log('Offline PostgreSQL checks passed (' + rpcCount + ' RPCs, ' + operations.size + ' operation types, ' + eventCount + ' event reads, 2 mocked emails).');
 }
 

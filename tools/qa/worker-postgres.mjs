@@ -26,6 +26,10 @@ export async function makeBackend(dir){
   assert.equal(await ready(),false);assert.ok(await healthy());
   assert.equal((await db.query("select count(*)::int n from showdown_private.interest")).rows[0].n,0);
   assert.equal((await db.query("select count(*)::int n from pg_trigger where tgrelid in ('showdown_backstage.desk'::regclass,'showdown_backstage.invites'::regclass) and not tgisinternal")).rows[0].n,2);
+  await db.exec(await sql('migrations/20261231140434_showdown_artist_receipts.sql'));
+  assert.ok(await healthy());
+  const receiptCheck=await sql('tests/artist-receipts-check.sql');
+  assert.ok(Object.values((await db.query(receiptCheck)).rows[0]).every(x=>x===true));
   const invoke=async(role,headers,ops)=>db.transaction(async tx=>{
     await tx.exec(role==='anon'?'set local role anon':'set local role authenticated');
     await tx.query("select set_config('request.headers',$1,true)",[JSON.stringify(headers)]);
@@ -48,6 +52,15 @@ export async function makeBackend(dir){
     assert.equal(req.method,'POST');
     const headers=Object.fromEntries(req.headers);
     assert.equal(headers['x-showdown-backstage'],key);
+    if(new URL(req.url).pathname.endsWith('/showdown_backstage_receipt_v1')){
+     assert.deepEqual(Object.keys(body),['p_hash']);
+     const received=await db.transaction(async tx=>{
+      await tx.exec('set local role anon');
+      await tx.query("select set_config('request.headers',$1,true)",[JSON.stringify(headers)]);
+      return (await tx.query('select public.showdown_backstage_receipt_v1($1) data',[body.p_hash])).rows[0].data;
+     });
+     return Response.json(received);
+    }
     return Response.json(await invoke('anon',headers,body.p_ops));
    }
   };

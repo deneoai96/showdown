@@ -28,6 +28,36 @@ function env(){
  }
  return {db,post,get,sent,login,withdraw(){visible=false}};
 }
+test('artist receipt remains read-only after acceptance, revocation and expiry',async()=>{
+ const e=env(),owner=await e.login();
+ const before=await (await e.get()).json();
+ const snapshot=(await owner.call('load')).data;
+ const invite=(await owner.call('invite',{artist:ids[0],version:snapshot.version})).data;
+ const token=invite.secret,other='f'.repeat(64);
+ const receipt=async(token,expected)=>assert.deepEqual(await e.post('artistReceipt',{token}),{status:200,data:{received:expected},cookie:''});
+ await receipt(token,false);await receipt(other,false);
+ assert.equal((await e.post('artistReceipt',{token:'invalid'})).status,403);
+ assert.equal((await e.post('artistReceipt',{token},'','https://example.invalid')).status,403);
+ const {profile}= (await e.post('artistRead',{token})).data;
+ const payload={token,approve:true,profile:{...profile,bio:'Synthetic receipt fixture'}};
+ assert.equal((await e.post('artistSubmit',payload)).status,200);
+ await receipt(token,true);await receipt(other,false);
+ assert.equal((await e.post('artistSubmit',payload)).status,403);
+ assert.equal((await e.post('artistRead',{token})).status,403);
+ const pending=(await owner.call('load')).data;
+ assert.equal(pending.version,invite.version+1);
+ const accepted=(await owner.call('accept',{artist:ids[0],version:pending.version})).data;
+ assert.equal(accepted.invites.length,0);
+ await receipt(token,true);
+ const replacement=(await owner.call('invite',{artist:ids[0],version:accepted.version})).data;
+ await receipt(replacement.secret,false);
+ const revoked=(await owner.call('revoke',{artist:ids[0],version:replacement.version})).data;
+ await receipt(replacement.secret,false);await receipt(token,true);
+ assert.equal((await owner.call('load')).data.version,revoked.version);
+ e.db.sqlite.prepare('UPDATE receipts SET expires=?').run(Date.now()-1);
+ await receipt(token,false);
+ assert.deepEqual(await (await e.get()).json(),before);
+});
 test('unknown login, browser binding, single use, origin, logout and lockout',async()=>{
  const e=env();assert.equal((await e.post('load')).status,401);
  await e.post('login',{email:'fiction@example.invalid'});assert.equal(e.sent.length,0);

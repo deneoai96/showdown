@@ -18,6 +18,7 @@ const localSQL=Object.freeze({
   "photo": "SELECT jpeg FROM media WHERE id=?",
   "publication": "SELECT published FROM desk WHERE id=1",
   "review": "SELECT artist,baseline FROM invites WHERE hash=? AND expires>? AND suggestion IS NULL",
+  "receipt": "SELECT 1 AS received FROM receipts WHERE hash=? AND expires>?",
   "submit": "UPDATE invites SET suggestion=? WHERE hash=? AND expires>? AND suggestion IS NULL RETURNING artist",
   "session": "SELECT actor FROM sessions WHERE id=? AND expires>?",
   "logout": "DELETE FROM sessions WHERE id=?",
@@ -45,13 +46,19 @@ export function storageFor(env){
     !env.SUPABASE_PUBLISHABLE_KEY?.startsWith('sb_publishable_'))return null;
  const batch=async items=>{
   if(!items.length||items.length>5)throw Error('Invalid operation count');
-  const response=await fetch(project+'/rest/v1/rpc/showdown_backstage_v1',{
+  const receipt=items.some(({op})=>op==='receipt');
+  if(receipt&&items.length!==1)throw Error('Invalid receipt batch');
+  const response=await fetch(project+'/rest/v1/rpc/'+(receipt?'showdown_backstage_receipt_v1':'showdown_backstage_v1'),{
    method:'POST',redirect:'manual',signal:AbortSignal.timeout(7500),
    headers:{'Content-Type':'application/json',apikey:env.SUPABASE_PUBLISHABLE_KEY,'x-showdown-backstage':key},
-   body:JSON.stringify({p_ops:items.map(({op,args})=>({op,args}))})
+   body:JSON.stringify(receipt?{p_hash:items[0].args[0]}:{p_ops:items.map(({op,args})=>({op,args}))})
   });
   if(response.status!==200||response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')throw Error('Backstage storage unavailable');
   const data=await response.json();
+  if(receipt){
+   if(typeof data!=='boolean')throw Error('Invalid receipt result');
+   return [{results:data?[{received:true}]:[]}];
+  }
   if(!Array.isArray(data)||data.length!==items.length||data.some(row=>!Array.isArray(row?.results)))throw Error('Invalid storage response');
   // Only zero rows may select the approved seed. A damaged reply must not
   // revive the original release after a correction or withdrawal.
