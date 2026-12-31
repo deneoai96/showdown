@@ -14,6 +14,26 @@ test('missing, wrong-project and conflicting Backstage storage fail closed',asyn
  }
  assert.equal(calls,0);
 });
+test('receipt storage only accepts a real boolean and never falls back',async t=>{
+ let reply;
+ const hash='a'.repeat(64),db=storageFor(env);
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(url,env.SUPABASE_URL+'/rest/v1/rpc/showdown_backstage_receipt_v1');
+  assert.deepEqual(JSON.parse(options.body),{p_hash:hash});
+  assert.equal(options.headers['x-showdown-backstage'],env.SHOWDOWN_BACKSTAGE_KEY);
+  return reply();
+ });
+ reply=()=>Response.json(true);
+ assert.deepEqual(await statement(db,'receipt',hash,Date.now()).first(),{received:true});
+ reply=()=>Response.json(false);
+ assert.equal(await statement(db,'receipt',hash,Date.now()).first(),null);
+ for(const value of [null,{},[],1,'true',{received:true}]){
+  reply=()=>Response.json(value);
+  await assert.rejects(statement(db,'receipt',hash,Date.now()).first(),/Invalid receipt/);
+ }
+ reply=()=>new Response('unavailable',{status:503});
+ await assert.rejects(statement(db,'receipt',hash,Date.now()).first(),/storage unavailable/);
+});
 test('a rejected storage request never exposes credentials, private data or an older roster',async t=>{
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,options)=>{
