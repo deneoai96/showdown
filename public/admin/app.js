@@ -904,14 +904,16 @@ function setRowStatus(row,a){
   if(invalid)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');
  });
 }
+function timingIssue(k){
+ const [lo,hi]=knobs[k],value=d[k];
+ return !Number.isInteger(value)||value<lo||value>hi?knobNames[k]+' needs '+lo+' to '+hi+' whole minutes.':'';
+}
 function stats(){
  const timingErrors=[];
  all('[data-knob]').forEach(el=>{
-  const [lo,hi]=knobs[el.name],value=d[el.name];
-  if(!Number.isInteger(value)||value<lo||value>hi){
-   timingErrors.push(knobNames[el.name]+' needs '+lo+' to '+hi+' whole minutes.');
-   el.setAttribute('aria-invalid','true');
-  }else el.removeAttribute('aria-invalid');
+  const issue=timingIssue(el.name);
+  if(issue){timingErrors.push(issue);el.setAttribute('aria-invalid','true')}
+  else el.removeAttribute('aria-invalid');
  });
  const left=540-d.length*25-d.change*20-d.reset*5-d.welcome-d.awards;
  const errors=[...timingErrors,...issues(d,'times')];
@@ -946,7 +948,7 @@ function times(){
    ['start','end'].map(k=>'<input type="time" aria-label="'+esc(a.name)+' '+k+'" aria-describedby="schedule-'+a.id+'" value="'+mins(a[k])+'" data-time="'+k+'" '+(a.locked?'disabled':'')+'>').join('')+
    '<label class="check"><input type="checkbox" aria-label="Lock '+esc(a.name)+'" '+(a.locked?'checked':'')+'></label></div>').join('')+'</div>';
  }).join('')+
- '<div class="buttons">'+btn('sheet','Print private running sheet')+jump('publish','Go to publisher')+'</div>';
+ '<div class="buttons">'+btn('sheet','Review private running sheet')+jump('publish','Go to publisher')+'</div>';
  all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;scheduleChanged()});
  all('[data-set]').forEach(row=>{
   const a=byId(row.dataset.set);
@@ -963,10 +965,74 @@ function times(){
   setRowStatus(row,a);
  });stats();
 }
-function sheet(){
- const sheet=document.createElement('div');sheet.id='printsheet';sheet.innerHTML='<h2>SHOWDOWN / Crew only</h2><p>Melbourne · Jan 23–24 · Draft '+state.version+(dirty?' + unsaved':'')+' · Printed '+when(Date.now())+'</p>'+
- d.artists.slice().sort((a,b)=>(a.start??999)-(b.start??999)).map(a=>'<div class="line"><strong>'+stamp(a.start)+' to '+stamp(a.end)+'</strong><b>R'+(a.round||'?')+' · '+esc(a.name)+'</b><span>'+esc(crewNotes(a.notes))+'</span></div>').join('');
- document.body.append(sheet);window.print();sheet.remove();
+let pendingSheet=null;
+function crewSheetRows(){
+ const label=value=>value==null?'Unset':inVenue(value)?stamp(value):'Outside venue hours';
+ return d.artists.slice().sort((a,b)=>(validSet(a)?a.start:999)-(validSet(b)?b.start:999)).map(a=>({
+  time:label(a.start)+' to '+label(a.end)+(validSet(a)?'':' · NOT A VALID SET'),
+  artist:a.name,round:roundChoices[a.round||''],locked:a.locked,notes:crewNotes(a.notes)
+ }));
+}
+function crewSheetCurrent(plan){
+ return pendingSheet===plan&&pop.open&&!!$('#crewSheetReview')&&state===plan.base&&d===plan.source&&
+  state.actor===plan.actor&&state.version===plan.version&&dirty===plan.dirty&&JSON.stringify(d)===plan.snapshot;
+}
+function crewSheetMarkup(plan){
+ const title=rehearsal?'REHEARSAL / SAMPLE PRIVATE CREW DRAFT':'SHOWDOWN / PRIVATE CREW DRAFT';
+ const status=plan.planning?'PLANNING ONLY — NOT READY FOR USE':'PRIVATE DRAFT — NOT A PUBLIC SCHEDULE';
+ const context='Melbourne (AEDT) · Sat 23 Jan – Sun 24 Jan 2027 · Draft '+plan.version+(plan.dirty?' + unsaved':'')+' · Reviewed '+when(plan.reviewed);
+ const checks=plan.warnings.length?'<ul class="crew-warnings">'+plan.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul>':'<p>No timing or name-approval issues found in this snapshot.</p>';
+ const rows=plan.rows.map(row=>'<tr data-crew-row><td>'+esc(row.time)+'</td><th scope="row">'+esc(row.artist)+
+  '<small>'+esc(row.round)+(row.locked?' · Locked':'')+'</small></th><td>'+esc(row.notes)+'</td></tr>').join('');
+ return '<table class="crew-table"><thead><tr><th colspan="3" class="crew-title">'+esc(title)+'<strong>'+esc(status)+'</strong>'+
+  '<small>'+esc(context)+'</small><small>'+esc(plan.freshness)+'</small></th></tr>'+
+  '<tr class="crew-columns"><th scope="col">Melbourne set time</th><th scope="col">Artist / round</th><th scope="col">Crew notes</th></tr></thead>'+
+  '<tbody><tr class="crew-checks"><td colspan="3"><strong>'+plan.valid+' / '+plan.rows.length+' valid time ranges · '+plan.locked+' locked</strong>'+
+  checks+'<p>Private snapshot only. Confirm the current plan with both organisers before use. Keep notes secure. Printing does not save or publish.</p></td></tr>'+rows+'</tbody></table>';
+}
+async function sheet(){
+ const base=state;
+ const plan={base,source:d,actor:base.actor,version:base.version,dirty,snapshot:JSON.stringify(d),
+  valid:d.artists.filter(validSet).length,locked:d.artists.filter(a=>a.locked).length,rows:crewSheetRows(),
+  warnings:[...Object.keys(knobs).map(k=>timingIssue(k)).filter(Boolean),...issues(d,'times')]};
+ if(dirty)plan.warnings.unshift('Unsaved edits: this copy differs from the last saved draft.');
+ pendingSheet=plan;
+ modal('Review private running sheet','<div id="crewSheetReview"><p role="status">Checking saved draft…</p></div>');
+ try{
+  const next=await api('load');
+  if(!crewSheetCurrent(plan))return;
+  if(next.actor&&next.actor!==plan.actor)throw Object.assign(Error('The signed-in owner changed.'),{code:'OWNER_CHANGED'});
+  saveSnapshot(next,base);
+  if(next.version!==plan.version){
+   plan.freshness='Saved draft '+next.version+' is newer. This tab still has draft '+plan.version+'.';
+   plan.warnings.unshift('Another organiser saved a newer version. Compare the drafts before relying on this copy.');
+  }else if(!sameDraftValue(sanitise(next.draft),sanitise(base.draft))){
+   plan.freshness='Saved draft differs from this version. Refresh or compare before relying on it.';
+   plan.warnings.unshift('The stored draft did not match this tab’s saved baseline.');
+  }else plan.freshness='Saved draft '+plan.version+' checked '+when(Date.now())+' Melbourne time.';
+ }catch(ex){
+  if(!crewSheetCurrent(plan))return;
+  if(ex.status===401||ex.status===403||ex.code==='OWNER_CHANGED'){
+   pendingSheet=null;
+   if(ex.status===403&&ex.code!=='OWNER_CHANGED'){modal('Access unavailable','<p>Owner access could not be verified. No private sheet was printed.</p>');return}
+   throw ex;
+  }
+  plan.freshness='Saved draft could not be checked.';
+  plan.warnings.unshift('Connection or saved version unavailable. This copy may be out of date.');
+ }
+ if(!crewSheetCurrent(plan))return;
+ plan.planning=!!plan.warnings.length;plan.reviewed=Date.now();
+ plan.html=crewSheetMarkup(plan);
+ $('#crewSheetReview').innerHTML='<p role="status">'+(plan.planning?'Planning copy only. Review the warnings below.':'Saved draft checked. Review the private snapshot below.')+'</p>'+plan.html+'<div class="buttons">'+
+  btn('printCrewSheet',plan.planning?'Print planning copy':'Print private draft','main')+btn('close','Cancel')+'</div>';
+}
+function printCrewSheet(){
+ const plan=pendingSheet;
+ if(!plan?.html||!crewSheetCurrent(plan))throw Error('This review has changed. Close and review the current running sheet again.');
+ const sheet=document.createElement('div');sheet.id='printsheet';sheet.innerHTML=plan.html;
+ document.body.append(sheet);
+ try{window.print()}finally{sheet.remove()}
+ pendingSheet=null;pop.close();
 }
 const publicTime=t=>t?stamp((Date.parse(t)-Date.parse('2027-01-23T06:00:00Z'))/60000):'';
 function diff(next,live){
@@ -2222,7 +2288,8 @@ async function action(key,v){
   $('#savebar').innerHTML=saveControls();
   pop.close();times();return;
  }
- case 'sheet':sheet();return;
+ case 'sheet':await sheet();return;
+ case 'printCrewSheet':printCrewSheet();return;
  case 'allRounds':groups=groups.length===5?[]:[...allGroups];publish();return;
  case 'stage':stage=v;publish();return;
  case 'openPublicationCheck':publicationRecovery();return;
@@ -2290,7 +2357,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
+  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||$('#crewSheetReview')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
@@ -2314,12 +2381,13 @@ document.addEventListener('click',async e=>{
   }else err(ex)
  }finally{
   busy=false;actionTrigger=null;b.disabled=false;
+  if(key==='sheet'&&!pop.open&&b.isConnected)b.focus({preventScroll:true});
   if((transition||key==='submitArtist')&&card?.isConnected&&b.isConnected&&!pop.open&&document.activeElement===document.body)
    b.focus({preventScroll:true});
  }
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading||publicationSending)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const opener=dialogReturn;dialogReturn=null;dialogHeaderSize.disconnect();const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const opener=dialogReturn;dialogReturn=null;dialogHeaderSize.disconnect();const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;pendingSheet=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}

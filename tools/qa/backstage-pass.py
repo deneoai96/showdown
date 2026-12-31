@@ -21,7 +21,7 @@ artist-review-flow artist-unsent backup-recovery browser bulk-selection bulk
 calendar checkout draft-recovery draft-save-recovery editor-inflight feed-revision fit-review
 live-browser-test owner-request-recovery owner-startup-retry owner-verified-binding owner-verify-recovery
 permissions portable portrait-batch portrait-preview-load portrait-read-retry portrait-replace
-print-schedule profile-import-browser publication-recovery release-links review-navigation review-queues round-review
+print-schedule private-crew-sheet profile-import-browser publication-recovery release-links review-navigation review-queues round-review
 schedule-controls screen-recovery search selected-profile-release selected-profile-restore
 session-recovery spotlight withdrawal
 """.split()

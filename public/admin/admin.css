@@ -124,7 +124,31 @@ summary{cursor:pointer}#printsheet{display:none}
 @media(max-width:570px){.owner-grid{grid-template-columns:1fr}.owner-card{min-height:108px}}
 @media(max-width:1150px){.dashboard-columns{grid-template-columns:1fr}}
 @media(max-width:840px){.dashboard-hero{display:grid;gap:24px;min-height:0}.dashboard-state{border-left:0;border-top:1px solid #555;padding:16px 0 0}.command-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dash-metric{min-height:125px;padding:13px}.dashboard-foot{align-items:flex-start;flex-direction:column}.readiness-row{grid-template-columns:1fr auto}.readiness-bar{grid-column:1/-1;grid-row:2}.readiness-row strong{grid-column:2;grid-row:1}}
-@media print{body:has(#printsheet)>:not(#printsheet){display:none!important}#printsheet{display:block}#printsheet .line{padding:6px 0;break-inside:avoid;display:grid;grid-template-columns:1.2fr 1fr 1fr;font-size:12px}#printsheet .line b{font-size:13px}}
+/* One reviewed snapshot supplies both the on-screen rows and the printed copy. */
+.crew-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px}
+.crew-table th,.crew-table td{padding:9px 7px;text-align:left;vertical-align:top;border-bottom:1px solid #555;overflow-wrap:anywhere}
+.crew-table th:first-child{width:30%}.crew-table th:nth-child(2){width:28%}
+.crew-table small,.crew-title strong{display:block;margin-top:5px}
+.crew-title strong{font-size:16px}.crew-checks p{margin:6px 0}.crew-warnings{padding-left:20px;margin:8px 0}
+.crew-warnings li{margin:4px 0}
+#crewSheetReview .buttons{margin-top:14px}
+@media screen and (max-width:570px){
+ .crew-table,.crew-table thead,.crew-table tbody,.crew-table tr,.crew-table th,.crew-table td{display:block;width:100%!important}
+ .crew-table .crew-columns{position:absolute;width:1px!important;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .crew-table tr[data-crew-row]{padding:9px 0;border-bottom:1px solid #555}
+ .crew-table tr[data-crew-row]>*{border:0;padding:3px 7px}
+}
+@media print{
+ body:has(#printsheet)>:not(#printsheet){display:none!important}
+ #printsheet{display:block;color:#000;background:#fff;font:11pt/1.25 Arial,sans-serif}
+ #printsheet .crew-table{font:inherit;color:inherit}
+ #printsheet thead{display:table-header-group}
+ #printsheet tr[data-crew-row]{break-inside:avoid}
+ #printsheet .crew-title{font-size:12pt}
+ #printsheet .crew-title strong{font-size:14pt}
+ #printsheet .crew-table td,#printsheet .crew-table th{padding:6px 5px;border-bottom:1px solid #555;color:#000}
+ #printsheet small{font-size:10pt;color:#222}
+}
 @media(max-width:570px){main>header{display:grid;gap:8px}main>header>div:first-child{display:flex;flex-wrap:wrap;gap:4px 11px;align-items:baseline}main>header .muted{font-size:12px}#savebar{justify-content:space-between}#savebar button{min-height:38px;padding:7px 12px}}
 .expose{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
 .expose label{cursor:pointer;display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;border:1px solid var(--rule);padding:12px;background:#161616;border-radius:3px}
