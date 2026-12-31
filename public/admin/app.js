@@ -4,7 +4,7 @@ import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublic
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan,backupDraftPlan} from './recovery.js';
-import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan,profileContent} from './model.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan,profileContent,media} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1397,10 +1397,32 @@ let portraitReview=null,portraitUploading=false,portraitDialog=false;
 const portraitSkip=(a,invites,published=state.published)=>a.photo?'Already has a portrait':a.credit?'Has an image credit to review':
  published?.artists?.some(p=>p.id===a.id&&p.photo)?'Has a published portrait to review':
  invites.some(i=>i.artist===a.id)?'Has an open artist review or reply':'';
+// A replacement may only target a saved, approved, publicly matching card.
+// Keep credits and unresolved private work in the individual editor.
+function replacementSkip(a,invites,published,saved){
+ const old=published?.artists?.find(p=>p.id===a.id);
+ if(invites.some(i=>i.artist===a.id))return 'Has an open artist review or reply';
+ if(a.credit||old?.credit)return 'Has an image credit to review';
+ if(!a.photo||old?.photo!==media(a.photo))return 'Draft does not match an existing published portrait';
+ if(!a.nameOK||!a.profileOK||!a.photoOK)return 'Has an outstanding approval';
+ if(Object.keys(fields).some(k=>k!=='credit'&&(a[k]||'')!==(old[k]||'')))return 'Has unpublished profile fields';
+ if(JSON.stringify(a)!==JSON.stringify(saved))return 'Has unsaved artist edits';
+ return '';
+}
+const jpegHash=async jpeg=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(jpeg))),v=>v.toString(16).padStart(2,'0')).join('');
+async function replacementBefore(id){
+ const jpeg=cache.get(id)||(await api('photo',{id}))?.jpeg;
+ if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg)||await jpegHash(jpeg)!==id)
+  throw Error('Current portrait could not be verified.');
+ const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;await image.decode();
+ cache.set(id,jpeg);return jpeg;
+}
 function choosePortraitBatch(){
  portraitReview=null;portraitDialog=true;
  modal('Import portraits','<p>Select up to 25 JPEG, PNG or WebP files. Use the exact artist name or artist ID as the filename, with an image extension.</p>'+
-  '<p class="muted">Only empty portraits with no existing credit or open artist review are eligible. Preview the square crop before uploading. The images stay private and need approval before publication.</p>'+
+  '<p class="muted">By default, only empty portraits with no existing credit or open artist review are eligible. The images stay private and need approval before publication.</p>'+
+  '<label class="check"><input id="replacePortraits" type="checkbox">Replace existing public portraits instead</label>'+
+  '<p class="muted">Replacement mode requires the saved, approved card to match its public profile and portrait, with no credit or open artist reply. Review the current and proposed images, then select each replacement.</p>'+
   '<label>Artist image files<input id="portraitFiles" type="file" multiple accept="image/jpeg,image/png,image/webp"></label>'+
   btn('previewPortraitBatch','Preview portraits','main')+
   '<details><summary>Artist names and file IDs</summary><ul>'+d.artists.map(a=>'<li><b>'+esc(a.name)+'</b> · <small>'+esc(a.id)+'</small></li>').join('')+'</ul></details>');
@@ -1410,13 +1432,16 @@ function portraitSkipped(rows){
  return rows.length?'<div class="tile"><h3>Skipped images</h3><ul>'+rows.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ul></div>':'';
 }
 async function previewPortraitBatch(){
- const input=$('#portraitFiles'),files=[...input.files],source=d,version=state.version,snapshot=JSON.stringify(d);
- const active=()=>pop.open&&input.isConnected&&d===source&&state.version===version&&
+ const input=$('#portraitFiles'),files=[...input.files],mode=$('#replacePortraits'),replace=mode.checked,
+  source=d,version=state.version,snapshot=JSON.stringify(d),published=state.published,actor=state.actor;
+ const active=()=>pop.open&&input.isConnected&&mode.isConnected&&mode.checked===replace&&d===source&&
+  state.version===version&&state.actor===actor&&state.published===published&&
   input.files.length===files.length&&files.every((f,i)=>input.files[i]===f);
  if(!files.length||files.length>25||files.reduce((n,f)=>n+f.size,0)>100*1024*1024)
   throw Error('Choose 1 to 25 images, up to 100 MB total.');
  const key=s=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
  const matched=[],seen=new Set(),skipped=[],rows=[],hashes=new Set();
+ const canonical=replace?sanitise(source).artists:source.artists,saved=replace?sanitise(state.draft).artists:state.draft.artists;
  for(const file of files){
   const base=file.name.replace(/\.(?:jpe?g|png|webp)$/i,'');
   const found=base===file.name?[]:source.artists.filter(a=>a.id===base||key(a.name)===key(base));
@@ -1424,7 +1449,7 @@ async function previewPortraitBatch(){
   const a=found[0];
   if(seen.has(a.id))throw Error('Choose only one image for '+a.name+'.');
   seen.add(a.id);
-  const reason=portraitSkip(a,state.invites);
+  const reason=replace?replacementSkip(canonical.find(x=>x.id===a.id),state.invites,published,saved.find(x=>x.id===a.id)):portraitSkip(a,state.invites);
   if(reason)skipped.push(a.name+' · '+reason);
   else matched.push({a,file});
  }
@@ -1434,27 +1459,42 @@ async function previewPortraitBatch(){
   let jpeg;
   try{jpeg=await convert(file)}catch{throw Error('Could not prepare '+file.name+'. Choose a valid JPEG, PNG or WebP under 12 MB.')}
   if(!active())return;
-  const bytes=new TextEncoder().encode(jpeg);
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
-  if(hashes.has(hash)||source.artists.some(other=>other.photo===hash))
+  const hash=await jpegHash(jpeg);
+  if(!active())return;
+  if(hashes.has(hash)||source.artists.some(other=>other.photo===hash)||published.artists.some(other=>other.photo===media(hash)))
    throw Error('This portrait is repeated or already attached to an artist. Check '+file.name+'.');
-  hashes.add(hash);rows.push({id:a.id,name:a.name,file:file.name,jpeg,hash});
+  let before='';
+  if(replace){
+   try{before=await replacementBefore(a.photo)}
+   catch(e){
+    if(!active())return;
+    if(e.status===401||e.code==='OWNER_CHANGED')throw e;
+    skipped.push(a.name+' · Current public portrait could not be verified');continue;
+   }
+   if(!active())return;
+  }
+  hashes.add(hash);rows.push({id:a.id,name:a.name,file:file.name,jpeg,hash,before});
  }
  if(!active()||snapshot!==JSON.stringify(d))return;
- portraitReview={source,version,snapshot,rows,skipped};
+ portraitReview={source,version,snapshot,rows,skipped,replace,actor,published};
  modal('Review portrait matches',
-  '<p>'+rows.length+' image'+(rows.length===1?'':'s')+' ready for private upload. Check the artist and crop, and deselect any you want to leave out.</p>'+
+  '<p>'+rows.length+' image'+(rows.length===1?'':'s')+' ready for private upload. '+(replace?'Compare both images and select each replacement.':'Check the artist and crop, and deselect any you want to leave out.')+'</p>'+
   portraitSkipped(skipped)+
-  '<ul class="bulk-list">'+rows.map(r=>'<li class="tile stack tight"><div class="portrait-sample"><img src="data:image/jpeg;base64,'+r.jpeg+'" alt="Square portrait preview for '+esc(r.name)+'" width="140" height="140">'+
-   '<div><h3>'+esc(r.name)+'</h3><small>'+esc(r.file)+'</small></div></div>'+
-   '<label class="check"><input data-portrait-choice type="checkbox" value="'+esc(r.id)+'" checked>Include '+esc(r.name)+'</label></li>').join('')+'</ul>'+
-  (rows.length?'<p class="warn">Uploads fill this tab’s draft and clear the profile and image approvals. Check credit and permissions on each card before publishing. Save draft separately to keep the assignment.</p>':'')+
+  '<ul class="bulk-list">'+rows.map(r=>'<li class="tile stack tight">'+(replace?
+   '<h3>'+esc(r.name)+'</h3><small>'+esc(r.file)+'</small><div class="portrait-comparison">'+
+   '<figure><img src="data:image/jpeg;base64,'+r.before+'" alt="Current public portrait for '+esc(r.name)+'" width="140" height="140"><figcaption>Current public portrait</figcaption></figure>'+
+   '<figure><img src="data:image/jpeg;base64,'+r.jpeg+'" alt="Proposed replacement for '+esc(r.name)+'" width="140" height="140"><figcaption>Proposed replacement</figcaption></figure></div>':
+   '<div class="portrait-sample"><img src="data:image/jpeg;base64,'+r.jpeg+'" alt="Square portrait preview for '+esc(r.name)+'" width="140" height="140">'+
+   '<div><h3>'+esc(r.name)+'</h3><small>'+esc(r.file)+'</small></div></div>')+
+   '<label class="check"><input data-portrait-choice type="checkbox" value="'+esc(r.id)+'" '+(replace?'':'checked')+'>'+(replace?'Replace ':'Include ')+esc(r.name)+'</label></li>').join('')+'</ul>'+
+  (rows.length?'<p class="warn">Uploads change this tab’s draft and clear the profile and image approvals. Check credit and permissions on each card before publishing. Save draft separately to keep the assignment. The public version stays unchanged.</p>':'')+
   '<div class="buttons">'+btn('portraitBatch','Choose other files')+(rows.length?btn('applyPortraitBatch','Upload selected to draft','main'):'')+'</div>');
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
 }
 async function applyPortraitBatch(){
  const plan=portraitReview;
- if(!plan||plan.source!==d||plan.version!==state.version||plan.snapshot!==JSON.stringify(d))
+ if(!plan||plan.source!==d||plan.version!==state.version||plan.actor!==state.actor||
+    plan.published!==state.published||plan.snapshot!==JSON.stringify(d))
   throw Error('Draft changed. Preview the portrait files again.');
  const chosen=new Set(all('[data-portrait-choice]:checked').map(el=>el.value));
  const rows=plan.rows.filter(r=>chosen.has(r.id));
@@ -1462,26 +1502,30 @@ async function applyPortraitBatch(){
  portraitUploading=true;
  const controls=all('#pop button,#pop input');
  controls.forEach(el=>{el.disabled=true});
- const done=[],skipped=[...plan.skipped],remaining=[];
+ const done=[],completed=new Set(),skippedIds=new Set(),skipped=[...plan.skipped],remaining=[];
  let failure='';
  try{
   const latest=await api('load');
-  if(latest.actor!==state.actor||latest.version!==plan.version)
-   throw Error('Another owner changed the saved draft. Keep your edits, refresh or compare the saved version, then preview again.');
+  checkOwnerSnapshot(latest);
+  if(latest.actor!==plan.actor||latest.version!==plan.version||
+     (plan.replace&&JSON.stringify(latest.published)!==JSON.stringify(plan.published)))
+   throw Error('Another owner changed the saved draft or release. Keep your edits, refresh or compare the saved version, then preview again.');
+  const working=plan.replace?sanitise(d).artists:d.artists,savedArtists=plan.replace?sanitise(latest.draft).artists:latest.draft.artists;
   for(const r of rows){
-   const reason=portraitSkip(byId(r.id),latest.invites,latest.published);
-   if(reason){skipped.push(r.name+' · '+reason);continue}
+   const a=working.find(x=>x.id===r.id),saved=savedArtists.find(x=>x.id===r.id);
+   const reason=plan.replace?replacementSkip(a,latest.invites,latest.published,saved):portraitSkip(a,latest.invites,latest.published);
+   if(reason){skippedIds.add(r.id);skipped.push(r.name+' · '+reason);continue}
    $('#modalmsg').textContent='Uploading '+(done.length+1)+' · '+r.name;
    const {id}=await api('upload',{jpeg:r.jpeg});
-   if(!/^[a-f0-9]{64}$/.test(id)||d.artists.some(a=>a.id!==r.id&&a.photo===id))
+   if(id!==r.hash||d.artists.some(a=>a.photo===id))
     throw Error('The service returned an invalid or repeated portrait. Stop and review.');
-   const copy=structuredClone(d),a=copy.artists.find(a=>a.id===r.id);
-   a.photo=id;a.profileOK=false;a.photoOK=false;
-   d=sanitise(copy);cache.set(id,r.jpeg);mark();done.push(r.name);
+   const copy=structuredClone(d),target=copy.artists.find(a=>a.id===r.id);
+   target.photo=id;target.profileOK=false;target.photoOK=false;
+   d=sanitise(copy);cache.set(id,r.jpeg);mark();done.push(r.name);completed.add(r.id);
   }
  }catch(ex){
   failure=ex.status===401?'Sign in again before saving or retrying the remaining images.':ex.message||'An upload failed. Review the remaining images.';
-  for(const row of rows)if(!byId(row.id).photo&&!skipped.some(s=>s.startsWith(row.name+' · ')))remaining.push(row.name);
+  for(const row of rows)if(!completed.has(row.id)&&!skippedIds.has(row.id))remaining.push(row.name);
  }finally{portraitUploading=false;portraitReview=null}
  render();
  modal('Private portrait upload result',

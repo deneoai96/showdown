@@ -194,6 +194,10 @@ summary{cursor:pointer}#printsheet{display:none}
 #portrait input[type=file]{padding:8px;font-size:14px}
 .portrait-sample{display:flex;gap:16px;align-items:center;font-size:14px}
 .portrait-sample img{width:min(40%,140px);aspect-ratio:1;object-fit:cover}
+.portrait-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.portrait-comparison figure{margin:0;min-width:0}
+.portrait-comparison img{display:block;width:100%;max-width:180px;height:auto;aspect-ratio:1;object-fit:cover}
+.portrait-comparison figcaption{font-size:13px;line-height:1.4;margin-top:6px}
 .avatar img,.sleeve img,.portrait-sample img,[data-picture]{filter:grayscale(1)}
 .gate .accent{margin-top:12px;font-size:13px}.masthead:focus-visible{outline-offset:-4px}
 button.main:hover,.btn.main:hover{background:#ddd;color:#000}
