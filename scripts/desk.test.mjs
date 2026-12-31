@@ -1,8 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {seed,ids} from '../backstage/seed.js';
-import {sanitise,release,arrange,clock,issues} from '../public/admin/model.js';
+import {sanitise,release,arrange,clock,issues,media,profileContent} from '../public/admin/model.js';
 const stage=(d,k)=>release(d,k,1);
+test('profile completeness distinguishes public content, approvals, removed draft content and withdrawal',()=>{
+ const a={id:'synthetic',name:'Fixture',nameOK:true,profileOK:true,photoOK:true,bio:'Draft bio',photo:'a'.repeat(64)};
+ const live={stage:'lineup',artists:[{id:a.id,bio:a.bio,photo:media(a.photo)}]};
+ const before=JSON.stringify([a,live]);
+ assert.equal(profileContent(a,live).bio.label,'Public');
+ assert.equal(profileContent(a,live).photo.label,'Public');
+ const hidden=profileContent(a,{...live,stage:'hidden'});
+ assert.equal(hidden.photo.published,false);
+ assert.equal(hidden.bio.matches,false);
+ assert.equal(hidden.photo.label,'Draft approved; not public');
+ const changed=profileContent({...a,bio:'Replacement',photo:'b'.repeat(64),photoOK:false},live);
+ assert.equal(changed.bio.label,'Draft approved; not public; public version retained');
+ assert.equal(changed.photo.label,'Draft needs approval; public version retained');
+ const removed=profileContent({...a,bio:' ',photo:''},live);
+ assert.equal(removed.bio.label,'Empty draft; public version retained');
+ assert.equal(removed.photo.label,'Empty draft; public version retained');
+ assert.equal(profileContent({...a,profileOK:false},live).photo.label,'Public; approval needed');
+ assert.equal(profileContent({...a,bio:'',photo:''},{stage:'hidden',artists:[]}).bio.label,'Missing in draft');
+ assert.equal(profileContent(a,{stage:'lineup',artists:[{id:'else',photo:media(a.photo)}]}).photo.published,false);
+ assert.equal(JSON.stringify([a,live]),before);
+});
 test('25 confirmed, distinct acts and no inferred groups or times',()=>{
  const d=sanitise(seed()); assert.equal(d.artists.length,25);
  assert.deepEqual(d.artists.slice(15,17).map(a=>a.name),['MOSHLA BOYS','NUKED']);
