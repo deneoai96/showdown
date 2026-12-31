@@ -70,6 +70,20 @@ test('unknown login, browser binding, single use, origin, logout and lockout',as
  assert.equal((await e.post('verify',{code},b.cookie)).status,401);
  await a.call('logout');assert.equal((await a.call('load')).status,401);
 });
+test('session status is an authenticated identity-only read without draft or public changes',async()=>{
+ const e=env(),dene=await e.login(),joel=await e.login('Joel');
+ const before=(await dene.call('load')).data,feed=await (await e.get()).json();
+ assert.deepEqual(await dene.call('sessionStatus'),{status:200,data:{actor:'Dene'},cookie:''});
+ assert.deepEqual(await joel.call('sessionStatus'),{status:200,data:{actor:'Joel'},cookie:''});
+ assert.deepEqual((await e.post('sessionStatus')).data,{error:'Sign in to open Backstage.'});
+ assert.equal((await e.post('sessionStatus')).status,401);
+ assert.equal((await e.post('sessionStatus',{},dene.session,'https://example.invalid')).status,403);
+ assert.equal((await joel.call('sessionStatus',{expectedOwner:'Dene'})).data.code,'OWNER_CHANGED');
+ assert.deepEqual((await dene.call('load')).data,before);
+ assert.deepEqual(await (await e.get()).json(),feed);
+ assert.equal(e.sent.length,2);
+ await dene.call('logout');assert.equal((await dene.call('sessionStatus')).status,401);
+});
 test('an owner-bound stale tab cannot read, save, upload or publish under a different owner',async()=>{
  const e=env(),dene=await e.login(),joel=await e.login('Joel');
  const base=(await dene.call('load',{expectedOwner:'Dene'})).data;

@@ -144,6 +144,7 @@ async function admin(db,r,b,send){
  // the actor. Keep older clients compatible when they do not send the hint.
  if(Object.hasOwn(b,'expectedOwner')&&b.expectedOwner!==actor)
   abort(409,'This tab belongs to a different owner. Sign in as the original owner or explicitly reload the saved draft.','OWNER_CHANGED');
+ if(b.action==='sessionStatus')return ok({actor});
  if(b.action==='logout'){await ps(db,'logout',hash).run();return ok({ok:true},200,{'Set-Cookie':cookie('session','',0)})}
  await initialise(db);
  if(b.action==='load')return ok(await snapshot(db,actor));

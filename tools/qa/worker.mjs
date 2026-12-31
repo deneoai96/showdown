@@ -176,6 +176,12 @@ try {
   console.log('Worker auth',owner,aliases.length,'aliases OK');
  }
  const {Dene,Joel}=accounts;
+ await post('sessionStatus',{},'',401);
+ for(const [actor,cookie] of Object.entries(accounts)){
+  const status=await post('sessionStatus',{},cookie);
+  assert.deepEqual(status,{actor,cookie:undefined});
+ }
+ assert.equal((await post('sessionStatus',{expectedOwner:'Dene'},Joel,409)).code,'OWNER_CHANGED');
  const initial=await post('load',{},Dene);
  const artist=initial.draft.artists[0].id;
  const invite=await post('invite',{artist,version:0},Dene);
