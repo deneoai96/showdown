@@ -44,6 +44,7 @@ select{width:auto}label select{width:100%}textarea{resize:vertical;min-height:92
 .gate button{font-size:15px;min-height:52px}.gate button.main:after{content:"→";margin-left:auto;font-size:22px}
 .gate button.main{justify-content:space-between;padding-inline:18px}
 .gate button+*{margin-top:17px}.gate button+p{font-size:13px}.gate .warn:not(:empty){margin-top:14px}
+#verifyRecovery p+p{margin-top:12px}#verifyRecovery p+button{margin-top:24px}
 @media(max-width:800px){
  .gate{display:flex;flex-direction:column;justify-content:flex-start;padding-bottom:env(safe-area-inset-bottom)}
  .gate .masthead{width:100%;flex:1 0 auto;min-height:clamp(150px,29svh,310px);max-height:max(42svh,170px);border:0;border-bottom:1px solid var(--rule)}

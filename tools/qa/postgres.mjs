@@ -176,6 +176,12 @@ async function exercise() {
   assert.equal(messages.length, 0);
   const dene = await login('dene@example.invalid');
   const joel = await login('joel@example.invalid');
+  await post('sessionStatus',{},'',401);
+  const count=rpcCount;
+  assert.deepEqual((await dene('sessionStatus')).body,{actor:'Dene'});
+  assert.deepEqual((await joel('sessionStatus')).body,{actor:'Joel'});
+  assert.equal((await joel('sessionStatus',{expectedOwner:'Dene'},409)).body.code,'OWNER_CHANGED');
+  assert.equal(rpcCount,count+3,'Session checks must only read the session, never initialise or load drafts');
   console.log('PASS owner sign-in, browser binding and replay rejection');
 
   const artist = ids[0];

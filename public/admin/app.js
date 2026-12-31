@@ -55,17 +55,67 @@ function gate(second=false,code=''){
  (second?btn('gate','Use another address','full'):'<p class="muted">Use an approved inbox. Keep your sign-in code private.</p>')+
  '<div id="signerror" class="warn" role="alert"></div></form></div>';
  $('#access').onsubmit=async e=>{
-  e.preventDefault();const form=e.target,b=form.querySelector('[type=submit]');b.disabled=true;
+  e.preventDefault();const form=e.target;
+  if(form.dataset.pending)return;
+  const fields=Object.fromEntries(new FormData(form));
+  form.dataset.pending='yes';for(const control of form.elements)control.disabled=true;
   try{
-   const r=await api(second?'verify':'login',Object.fromEntries(new FormData(form)));
+   const r=await api(second?'verify':'login',fields);
    if(!second)gate(true,r.localCode||'');else {
     if(r.ok!==true)throw Error('Could not confirm sign-in. Check the connection.');
     // The code is already redeemed. Never leave a consumed code on screen
     // when the subsequent workspace read fails.
     await openOwnerWorkspace(false,true);
    }
-  }catch(e){if($('#signerror'))$('#signerror').textContent=e.message}finally{b.disabled=false}
+  }catch(e){
+   if(!form.isConnected)return;
+   const rejected=e.status===401&&e.structured&&['Check the code and request a new one if needed.','This code is incorrect, expired or already used.'].includes(e.message);
+   if(second&&!rejected)verifyRecovery('The sign-in response was interrupted. Your code may already have been used.');
+   else $('#signerror').textContent=e.message;
+  }finally{if(form.isConnected){delete form.dataset.pending;for(const control of form.elements)control.disabled=false}}
  };
+}
+// A consumed OTP is not safe to replay. Check only the browser's current
+// session, then let the owner explicitly confirm its identity before loading.
+function verifyRecovery(message,actor='',unsigned=false){
+ root.innerHTML='<div class="gate"><div id="verifyRecovery" data-actor="'+esc(actor)+'" data-unsigned="'+(unsigned?'yes':'no')+'">'+crest+
+  '<h1 id="verifyRecoveryTitle" tabindex="-1">Backstage</h1><p id="verifyRecoveryStatus" role="status">'+esc(message)+'</p>'+
+  '<p class="muted">No new sign-in code has been sent.</p>'+
+  (actor?btn('continueVerifiedSession','Continue as '+esc(actor),'main full',actor):btn('checkVerifySession','Check current sign-in','main full'))+
+  (unsigned?btn('retryExistingCode','Enter code again','full'):'')+
+  btn('restartVerify','Start again','full')+'</div></div>';
+ $('#verifyRecoveryTitle').focus({preventScroll:true});
+}
+async function checkVerifySession(){
+ const recovery=$('#verifyRecovery');if(!recovery||state||review)return;
+ for(const b of recovery.querySelectorAll('button'))b.disabled=true;
+ $('#verifyRecoveryStatus').textContent='Checking this browser session without requesting a code.';
+ try{
+  const next=await api('sessionStatus');
+  if(!['Dene','Joel'].includes(next.actor))throw Error('Unrecognised session');
+  verifyRecovery('This browser is currently signed in as '+next.actor+'. This does not prove the interrupted verification succeeded. Continue only if this is your account.',next.actor);
+ }catch(e){
+  if(e.status===401&&e.structured&&e.message==='Sign in to open Backstage.')
+   verifyRecovery('No active session was found. If you still have the code, it may be unused. If it has already been used or expired, start again.', '',true);
+  else verifyRecovery('Could not check the current sign-in. Wait a little and check again, or start over.');
+ }
+}
+async function continueVerifiedSession(actor){
+ const recovery=$('#verifyRecovery');
+ if(!recovery||state||review||recovery.dataset.actor!==actor||!['Dene','Joel'].includes(actor))return;
+ for(const b of recovery.querySelectorAll('button'))b.disabled=true;
+ $('#verifyRecoveryStatus').textContent='Opening the confirmed owner workspace.';
+ try{
+  const next=await api('load',{expectedOwner:actor});
+  checkOwnerSnapshot(next);
+  if(next.actor!==actor)throw Error('Owner changed');
+  page='home';update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;
+  groups=[...(state.published.releasedRounds||allGroups)];render();
+  const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
+ }catch(e){
+  state=null;d=null;cache.clear();
+  verifyRecovery('Could not open the confirmed owner workspace. Check the current sign-in again before continuing.');
+ }
 }
 function modal(title,body){
  pop.innerHTML='<div class="row mb"><h2 id="dlgtitle">'+esc(title)+'</h2>'+btn('close','Close')+'</div><div class="stack tight">'+body+'<p id="modalmsg" role="alert"></p></div>';
@@ -1663,10 +1713,14 @@ async function resumeSession(){
 async function action(key,v){
  switch(key){
  case 'retryOwnerLoad':if(!review&&$('#ownerLoad'))await openOwnerWorkspace(true);return;
+ case 'checkVerifySession':await checkVerifySession();return;
+ case 'continueVerifiedSession':await continueVerifiedSession(v);return;
+ case 'retryExistingCode':if($('#verifyRecovery')?.dataset.unsigned==='yes'){gate(true);$('[name=code]')?.focus({preventScroll:true})}return;
+ case 'restartVerify':if($('#verifyRecovery')){gate();$('[name=email]')?.focus({preventScroll:true})}return;
  case 'retryArtistRead':if(review&&!$('#profile'))await openArtistReview();return;
  case 'checkArtistReceipt':await checkArtistReceipt();return;
  case 'close':pop.close();return;
- case 'gate':gate();return;
+ case 'gate':if(!$('#access')?.dataset.pending)gate();return;
  case 'clearPhoto':$('#profile').clearPortrait();return;
  case 'submitArtist':{
   if(reading)throw Error('Wait for the image to finish.');
