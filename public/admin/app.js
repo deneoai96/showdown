@@ -61,7 +61,10 @@ function gate(second=false,code=''){
   form.dataset.pending='yes';for(const control of form.elements)control.disabled=true;
   try{
    const r=await api(second?'verify':'login',fields);
-   if(!second)gate(true,r.localCode||'');else {
+   if(!second){
+    if(r.ok!==true)requestRecovery();
+    else {gate(true,r.localCode||'');$('[name=code]').focus({preventScroll:true})}
+   }else {
     if(r.ok!==true||!['Dene','Joel'].includes(r.actor))throw Error('Could not confirm sign-in. Check the connection.');
     // The code is already redeemed. Never leave a consumed code on screen
     // when the subsequent workspace read fails.
@@ -70,10 +73,24 @@ function gate(second=false,code=''){
   }catch(e){
    if(!form.isConnected)return;
    const rejected=e.status===401&&e.structured&&['Check the code and request a new one if needed.','This code is incorrect, expired or already used.'].includes(e.message);
-   if(second&&!rejected)verifyRecovery('The sign-in response was interrupted. Your code may already have been used.');
+   if(!second){
+    if(e.status===429)$('#signerror').textContent='Too many attempts. Please wait and retry.';
+    else requestRecovery();
+   }else if(!rejected)verifyRecovery('The sign-in response was interrupted. Your code may already have been used.');
    else $('#signerror').textContent=e.message;
   }finally{if(form.isConnected){delete form.dataset.pending;for(const control of form.elements)control.disabled=false}}
  };
+}
+// A challenge cookie may arrive even if the acknowledgement is interrupted.
+// Never retry a mail request or infer an inbox's eligibility from the response.
+function requestRecovery(){
+ root.innerHTML='<div class="gate"><div id="requestRecovery">'+crest+
+  '<h1 id="requestTitle" tabindex="-1">Check your inbox</h1>'+
+  '<p role="status">We couldn’t confirm your request. If a new code arrives, enter it in this browser.</p>'+
+  '<p class="muted">If the code doesn’t work or no email arrives, wait a moment and start again. Requesting a new code can replace the previous one.</p>'+
+  btn('useReceivedCode','Enter received code','main full')+
+  btn('restartRequest','Back to sign-in','full')+'</div></div>';
+ $('#requestTitle').focus({preventScroll:true});
 }
 // A consumed OTP is not safe to replay. Check only the browser's current
 // session, then let the owner explicitly confirm its identity before loading.
@@ -1765,6 +1782,8 @@ async function action(key,v){
  case 'retryOwnerLoad':if(!review&&$('#ownerLoad'))await openOwnerWorkspace(true);return;
  case 'restartOwnerLoad':if(!ownerLoading&&!review&&$('#ownerLoad')?.dataset.actor){gate();$('[name=email]')?.focus({preventScroll:true})}return;
  case 'checkVerifySession':await checkVerifySession();return;
+ case 'useReceivedCode':if($('#requestRecovery')){gate(true);$('[name=code]').focus({preventScroll:true})}return;
+ case 'restartRequest':if($('#requestRecovery')){gate();$('[name=email]').focus({preventScroll:true})}return;
  case 'continueVerifiedSession':await continueVerifiedSession(v);return;
  case 'retryExistingCode':if($('#verifyRecovery')?.dataset.unsigned==='yes'){gate(true);$('[name=code]')?.focus({preventScroll:true})}return;
  case 'restartVerify':if($('#verifyRecovery')){gate();$('[name=email]')?.focus({preventScroll:true})}return;
