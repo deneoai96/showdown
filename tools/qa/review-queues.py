@@ -23,9 +23,25 @@ def exercise(browser, width, actor):
     artists[1]['profileOK'] = False
     artists[10].update(nameOK=False, profileOK=False)
     artists[5].update(photo='a' * 64, photoOK=True)
+    artists[6].update(photo='b' * 64)
+    artists[5]['bio'] = 'Synthetic public bio'
+    artists[6]['bio'] = 'Synthetic approved bio'
+    artists[1]['bio'] = 'Synthetic unapproved bio'
+    artists[7]['bio'] = 'Synthetic replacement bio'
     artists[20]['profileOK'] = False
+    public = [
+        {'id': a['id'], 'name': a['name']}
+        for a in artists
+    ]
+    public[5].update(photo='https://showdownaus.com/api/portrait?id=' + 'a' * 64,
+                     bio=artists[5]['bio'])
+    public[6]['photo'] = 'https://showdownaus.com/api/portrait?id=' + 'c' * 64
+    public[7]['bio'] = 'Synthetic earlier bio'
+    public[8].update(photo='https://showdownaus.com/api/portrait?id=' + 'd' * 64,
+                     bio='Synthetic earlier bio')
     fixture = dict(actor=actor, version=1, draft=dict(artists=artists),
-                   published=dict(stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z'),
+                   published=dict(stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
+                                  artists=public),
                    invites=[dict(artist='fixture-10', suggestion={'name': 'Synthetic reply'}),
                             dict(artist='fixture-11', suggestion={'name': 'Synthetic reply'}),
                             dict(artist='fixture-4')],
@@ -107,6 +123,10 @@ def exercise(browser, width, actor):
         ('Clear name approvals', 'name', [0, 10]),
         ('Complete profile review', 'profile', [1, 10, 20]),
         ('Review spotlight portraits', 'photo', [i for i in range(25) if i != 5]),
+        ('Find missing portraits', 'missingPhoto', [i for i in range(25) if i not in (5, 6)]),
+        ('Find missing bios', 'missingBio', [i for i in range(25) if i not in (1, 5, 6, 7)]),
+        ('Public portraits', 'noLivePhoto', [i for i in range(25) if i not in (5, 6, 8)]),
+        ('Public bios', 'noLiveBio', [i for i in range(25) if i not in (5, 7, 8)]),
     ]:
         home()
         page.locator('.dash-action').filter(has_text=label).click()
@@ -120,6 +140,23 @@ def exercise(browser, width, actor):
     home()
     page.locator('.dash-metric').filter(has_text='Confirmed roster').click()
     queue('', '', list(range(25)))
+    def row(i):
+        return page.locator(f'#roster [data-val="fixture-{i}"]')
+    expect(row(5)).to_contain_text('Portrait: Public')
+    expect(row(5)).to_contain_text('Bio: Public')
+    expect(row(6)).to_contain_text('Portrait: Draft needs approval; public version retained')
+    expect(row(6)).to_contain_text('Bio: Draft approved; not public')
+    expect(row(7)).to_contain_text('Bio: Draft approved; not public; public version retained')
+    expect(row(8)).to_contain_text('Portrait: Empty draft; public version retained')
+    expect(row(8)).to_contain_text('Bio: Empty draft; public version retained')
+    expect(row(0)).to_contain_text('Portrait: Missing in draft')
+    expect(row(1)).to_contain_text('Bio: Draft needs approval')
+    page.locator('[name=filter]').select_option('noLivePhoto')
+    page.locator('[name=ownerQueue]').select_option('Joel')
+    queue('noLivePhoto', 'Joel', list(range(10, 20)))
+    home()
+    expect(page.get_by_role('button', name='Public portraits 3 of 25 public · 2 in draft')).to_be_visible()
+    expect(page.get_by_role('button', name='Public bios 3 of 25 public · 4 in draft')).to_be_visible()
     expect(page.locator('[data-act=save]')).to_have_count(0)
     assert requests == ['load'], requests
     assert fixture == before and not errors, errors
