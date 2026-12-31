@@ -264,7 +264,8 @@ function profileForm(a,artist=false){
  '<p class="muted">'+(artist?'Upload a photo for your profile and SHOWDOWN spotlight. The organisers review it before publication.':'Allow profile and image use below, then save the draft and review it in Publish. Only a published portrait can appear in spotlight exports.')+'</p>'+
  '<label>Choose a portrait<input type="file" id="file" accept="image/jpeg,image/png,image/webp" aria-describedby="fileHint"></label>'+
  '<small id="fileHint">JPEG, PNG or WebP up to 12 MB. We crop the centre to a square.</small>'+
- '<div class="portrait-sample"><img id="portraitSample" alt="Square portrait preview" hidden><span id="portraitNote" role="status"></span></div>'+
+ '<div class="portrait-sample"><img id="portraitSample" alt="Square portrait preview" hidden><span id="portraitNote" role="status" tabindex="-1"></span></div>'+
+ '<button type="button" id="portraitRetry" hidden aria-describedby="portraitNote">Retry portrait</button>'+
  input(labels.credit,'credit',a.credit,'maxlength="'+fields.credit+'" autocomplete="off"')+btn('clearPhoto','Remove portrait')+'</section>'+
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
  (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p><p id="artistReceiptStatus" role="status" hidden></p>'+btn('submitArtist','Send for organiser review','main'):
@@ -276,12 +277,17 @@ function profileForm(a,artist=false){
  '</form><div class="stack"><div class="preview" id="artistPreview"></div><div id="follow"></div></div></div>';
 }
 function drawPreview(){
- const p=Object.fromEntries(new FormData($('#profile')));
+ const f=$('#profile'),p=Object.fromEntries(new FormData(f));
  const sample=$('#portraitSample');
  sample.hidden=!picture;
  if(picture)sample.src='data:image/jpeg;base64,'+picture;
  else sample.removeAttribute('src');
- $('#portraitNote').textContent=picture?(changedImage?'New photo · check the crop and credit.':'Current portrait'):(photoId?'Loading portrait…':'No portrait selected. The crowd photo is the default.');
+ const failed=f.dataset.portraitRead==='failed',loading=f.dataset.portraitRead==='loading';
+ const note=$('#portraitNote'),message=picture?(changedImage?'New photo · check the crop and credit.':'Current portrait'):(photoId?(failed?'Could not load the preview. The existing portrait is still attached. Retry to view it, or replace or remove it.':'Loading portrait…'):'No portrait selected. The crowd photo is the default.');
+ if(note.textContent!==message)note.textContent=message;
+ const retry=$('#portraitRetry');
+ retry.hidden=!photoId||!!picture||(!failed&&!(loading&&!retry.hidden));
+ retry.disabled=loading;
  $('#artistPreview').innerHTML='<div class="row mb">'+crest+'<span class="tag">Card preview</span></div><div class="sleeve">'+(picture?'<img src="data:image/jpeg;base64,'+picture+'" alt="">':'')+'<h2>'+esc(p.name||'Artist')+'</h2></div>'+
  (picture?'<small>'+esc(p.credit)+'</small>':'')+'<p class="tag">'+esc([p.city,p.genres].filter(Boolean).join(' / '))+'</p><p>'+esc(p.bio)+'</p>'+
  (p.listen?'<p class="eyebrow">What to listen for</p><p>'+esc(p.listen)+'</p>':'')+'<div class="buttons mt">'+['instagram','soundcloud','spotify','website'].filter(k=>p[k]).map(k=>'<span class="pill">'+labels[k]+' <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span>').join('')+'</div>';
@@ -363,9 +369,32 @@ async function bindProfile(a,provided=''){
   }catch(ex){file.value='';if(f.isConnected)err(ex)}
   finally{reading=false;file.disabled=false}
  };
+ // A preview is a read only. Keep the editor usable during a slow request;
+ // never replace a selected photo or update a card we have since left.
+ f.loadPortrait=async(retrying=false)=>{
+  if(!photoId||picture||f.dataset.portraitRead==='loading')return;
+  const id=photoId,retry=$('#portraitRetry'),active=()=>f.isConnected&&id===photoId&&!picture;
+  f.dataset.portraitRead='loading';drawPreview();
+  try{
+   const cached=cache.get(id),jpeg=cached||(await api('photo',{id}))?.jpeg;
+   if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg))throw Error('Invalid portrait preview.');
+   if(!active())return;
+   if(!cached){
+    const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;
+    await image.decode();
+   }
+   if(!active())return;
+   picture=jpeg;cache.set(id,jpeg);f.dataset.portraitRead='';drawPreview();
+   if(retrying&&(document.activeElement===retry||document.activeElement===document.body))$('#portraitNote')?.focus({preventScroll:true});
+  }catch(ex){
+   if(!active())return;
+   f.dataset.portraitRead='failed';drawPreview();
+   if(retrying&&(document.activeElement===retry||document.activeElement===document.body))retry.focus({preventScroll:true});
+  }
+ };
+ $('#portraitRetry').onclick=()=>{if(!busy)void f.loadPortrait(true)};
  file.onchange=()=>f.choosePhoto(file.files[0]);
- drawPreview();if(photoId&&!provided){const id=photoId;const r=cache.get(id)|| (await api('photo',{id})).jpeg;
- if(f.isConnected&&id===photoId){picture=r;cache.set(id,r);drawPreview()}}
+ drawPreview();if(photoId&&!provided)void f.loadPortrait();
 }
 function applyEditor(){
  const f=$('#profile');if(!f)return;
