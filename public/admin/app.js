@@ -24,6 +24,7 @@ if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 let releaseApproval=null,replyReview=null,profileSelection=null;
+let pendingPublication=null,publicationSending=false;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 const cache=new Map();
@@ -47,7 +48,7 @@ async function api(action,fields={},allowOwnerChange=false){
 }
 function gate(second=false,code=''){
  artwork.subject='';artwork.height=1920;
- state=null;d=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
+ state=null;d=null;pendingPublication=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
  root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
  (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
@@ -149,11 +150,12 @@ function mark(){
  dirty=true;const el=$('#savebar');if(el)el.innerHTML=saveControls();
 }
 function update(x){
+ if(pendingPublication&&pendingPublication.actor!==x.actor)pendingPublication=null;
  state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
 }
 async function load(allowOwnerChange=false,checkStartup=false,expectedActor=''){
  const next=await api('load',expectedActor?{expectedOwner:expectedActor}:{},allowOwnerChange);
- if(checkStartup)checkOwnerSnapshot(next);
+ if(checkStartup||pendingPublication)checkOwnerSnapshot(next);
  if(expectedActor&&next.actor!==expectedActor){
   const e=Error('Owner changed.');e.code='OWNER_CHANGED';throw e;
  }
@@ -938,9 +940,9 @@ function withheldReview(plan){
   '<ul class="bulk-list link-list">'+plan.artists.map(a=>'<li class="tile"><b>'+esc(a.name)+'</b> \u00b7 '+[a.profile?'Profile details held':'',a.portrait?'Portrait held':''].filter(Boolean).join(' / ')+'</li>').join('')+'</ul></details>';
 }
 
-async function checkFeeds(saved=false){
+async function checkFeeds(saved=false,recoveryMessage=''){
  const result=$('#feedResult'),button=$('#verifyFeeds'),details=$('#portraitIssues'),pub=state.published;
- const prefix=(rehearsal?'Rehearsal ':'')+'Revision '+pub.revision+(saved?' saved. ':'. ');
+ const prefix=(recoveryMessage?recoveryMessage+' ':'')+(rehearsal?'Rehearsal ':'')+'Revision '+pub.revision+(saved?' saved. ':'. ');
  const active=()=>result.isConnected&&state?.published===pub;
  result.dataset.result='checking';result.className='muted';
  result.textContent=prefix+'Checking guest and poster feeds\u2026';
@@ -983,6 +985,7 @@ function publish(){
  '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
  '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
  '<button id="verifyFeeds" type="button">Check public release</button></div>'+
+ (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn">A publication response was interrupted. Check the saved release and public feeds before another publication.</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
  '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
  (live.stage==='hidden'?'':'<section class="tile stack tight"><h3>Artist profile updates</h3><p class="muted">Release selected approved artist cards without changing the public schedule, announcement, names or other artists.</p>'+btn('selectProfiles','Review selected profile updates','main')+'</section>')+
  input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
@@ -1005,13 +1008,90 @@ function publicationCheck(){
  mountProfileReview(out);
  list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits(list);
 }
-async function published(action='publish',data={stage,releasedRounds:selection()}){
- await write(action,data);
- if(action==='publishProfiles'){stage=state.published.stage;groups=[...(state.published.releasedRounds||allGroups)]}
+// The server's optimistic version guard prevents a repeated write from
+// silently overwriting another owner. A missing or partial acknowledgement
+// still needs an explicit read of the saved publication before another review.
+function samePublication(a,b){
+ return sameDraftValue({...a,publishedAt:''},{...b,publishedAt:''});
+}
+function publicationRecovery(){
+ if(!pendingPublication)return;
+ releaseApproval=null;profileSelection=null;
+ if(page==='publish'&&!$('#pendingPublication'))publish();
+ modal('Check publication',
+  '<p id="releaseRecoveryStatus" role="status">The publication could not be confirmed. Check the saved release and both public feeds before reviewing another publication.</p>'+
+  '<p class="muted">This check will not publish, withdraw or save any changes.</p>'+
+  btn('checkPublication','Check saved release and feeds','main')+btn('close','Check later'));
+ pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
+}
+function finishPublished(next,saved,message=''){
+ pendingPublication=null;update(next);
+ stage=state.published.stage==='hidden'?'lineup':state.published.stage;
+ groups=[...(state.published.releasedRounds||allGroups)];
  pop.close();render();
  // Verification is read-only. A slow feed must not lock the editor.
- $('#feedResult').scrollIntoView({block:'nearest'});
- void checkFeeds(true);
+ const result=$('#feedResult');result.scrollIntoView({block:'nearest'});
+ result.tabIndex=-1;result.focus({preventScroll:true});
+ void checkFeeds(saved,message);
+}
+async function checkPublication(){
+ const status=$('#releaseRecoveryStatus'),pending=pendingPublication,base=state;
+ if(!status||!pending||!pop.open)return;
+ if(dirty||editing){status.textContent='Save or discard the current private edits before checking publication.';return}
+ const active=()=>pop.open&&status.isConnected&&pendingPublication===pending&&state===base;
+ status.textContent='Checking the saved release…';
+ $('#modalmsg').textContent='';
+ try{
+  const next=await api('load');
+  if(!active())return;
+  saveSnapshot(next,base);
+  if(next.actor!==pending.actor||next.version<pending.version||next.published.revision<pending.before)
+   throw Error('Unexpected saved release.');
+  status.textContent='Checking public guest and poster feeds…';
+  const feeds=await verifyPublicFeeds(next.published);
+  if(!active())return;
+  if(!feeds.ok){
+   status.textContent='Saved revision '+next.published.revision+'. Guest feed '+feeds.guide+'. Poster '+feeds.poster+'. Check again before another publication.';
+   return;
+  }
+  // An owner may change the draft, publish, or withdraw during these reads.
+  const latest=await api('load');
+  if(!active())return;
+  saveSnapshot(latest,next);
+  if(!sameDraftValue(next,latest)){
+   status.textContent='The saved workspace changed during verification. Check again.';
+   return;
+  }
+  const message=samePublication(latest.published,pending.expected)?
+   'The current publication matches the reviewed release.':
+   latest.published.revision===pending.before?
+    'No new public release was visible at the time of this check. Review again before publishing.':
+    'The current publication differs from the reviewed release. Review current information before publishing.';
+  finishPublished(latest,false,message);
+ }catch(ex){
+  if(!active())return;
+  if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+  status.textContent='The saved release could not be checked. Try again when connected.';
+ }
+}
+async function published(action,data,next){
+ if(pendingPublication){publicationRecovery();return}
+ const base=state;
+ publicationSending=true;
+ let result;
+ try{
+  result=await api(action,{version:base.version,...data});
+  saveSnapshot(result,base);
+  if(result.version!==base.version+1||!samePublication(result.published,next)||!sameDraftValue(result.draft,base.draft))
+   throw Error('Unconfirmed release response.');
+ }catch(ex){
+  // Explicit application/client rejections retain the original conflict,
+  // permission and session handling; a server/transport failure may commit.
+  if(ex.code==='OWNER_CHANGED'||(ex.structured&&ex.status>=400&&ex.status<500))throw ex;
+  pendingPublication={actor:base.actor,version:base.version,before:base.published.revision,expected:next};
+  publicationRecovery();return;
+ }finally{publicationSending=false}
+ finishPublished(result,true);
 }
 function selectedProfilePlan(){
  cleanOnly();
@@ -1064,7 +1144,7 @@ async function publishSelectedProfileRelease(){
  if(linkReview(state.published,next).confirm&&!links?.checked){links?.focus();throw Error('Review the public links first.')}
  if(profileReview(state.published,next).confirm&&!profiles?.checked){profiles?.focus();throw Error('Review the public profile details and portraits first.')}
  if(!permission?.checked){permission?.focus();throw Error('Confirm the public preview first.')}
- await published('publishProfiles',{artists:approval.ids});
+ await published('publishProfiles',{artists:approval.ids},next);
 }
 function currentRestore(){
  if(!restoreTarget)throw Error('Reopen Activity to review the revision.');
@@ -1976,13 +2056,16 @@ async function action(key,v){
  case 'sheet':sheet();return;
  case 'allRounds':groups=groups.length===5?[]:[...allGroups];publish();return;
  case 'stage':stage=v;publish();return;
- case 'selectProfiles':profileReleasePicker();return;
+ case 'openPublicationCheck':publicationRecovery();return;
+ case 'checkPublication':await checkPublication();return;
+ case 'selectProfiles':if(pendingPublication){publicationRecovery();return}profileReleasePicker();return;
  case 'profileSelectAll':case 'profileSelectNone':
   all('#selectedProfiles [name=profileArtist]').forEach(el=>{el.checked=key==='profileSelectAll'});profileSelectionChanged();return;
  case 'reviewSelectedProfiles':reviewSelectedProfileRelease();return;
  case 'profileSelectBack':profileReleasePicker(true);return;
  case 'publishSelectedProfiles':await publishSelectedProfileRelease();return;
  case 'confirmRelease':{
+  if(pendingPublication){publicationRecovery();return}
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
   const changes=diff(next,state.published);
@@ -1996,6 +2079,7 @@ async function action(key,v){
   mountProfileReview(pop);pop.scrollTop=0;return;
  }
  case 'publish':{
+  if(pendingPublication){publicationRecovery();return}
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
   if(releaseApproval?.source!==d||releaseApproval.version!==state.version||
@@ -2009,7 +2093,7 @@ async function action(key,v){
    profiles?.focus();throw Error('Review the public profile details and portraits first.');
   }
   if(!permissions?.checked){permissions?.focus();throw Error('Confirm the public preview first.')}
-  await published();return;
+  await published('publish',{stage,releasedRounds:selection()},next);return;
  }
  case 'past':{
   const p=await api('past',{revision:+v});
@@ -2037,7 +2121,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&($('#saveCheckStatus')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
+  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
@@ -2065,7 +2149,7 @@ document.addEventListener('click',async e=>{
    b.focus({preventScroll:true});
  }
 });
-pop.addEventListener('cancel',e=>{if(portraitUploading)e.preventDefault()});
+pop.addEventListener('cancel',e=>{if(portraitUploading||publicationSending)e.preventDefault()});
 pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
