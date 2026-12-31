@@ -27,15 +27,71 @@ let releaseApproval=null,replyReview=null,profileSelection=null;
 let pendingPublication=null,publicationSending=false;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
+// Portraits are private owner reads. Bound their concurrency and share an
+// in-flight request across consumers of the same ID in this owner session.
 const cache=new Map();
+let portraitJobs=new Map(),portraitRunning=0;
+const portraitLimit=4,portraitCacheLimit=64;
+function rememberPortrait(id,jpeg){
+ cache.delete(id);cache.set(id,jpeg);
+ while(cache.size>portraitCacheLimit)cache.delete(cache.keys().next().value);
+}
+function resetPortraitReads(){
+ const previous=portraitJobs;portraitJobs=new Map();cache.clear();
+ for(const job of previous.values()){
+  if(job.controller)job.controller.abort();
+  else job.reject(Error('Portrait read cancelled.'));
+ }
+}
+function portraitWanted(job){
+ return job.scope===portraitJobs&&state?.actor===job.actor&&[...job.wanted].some(active=>active());
+}
+function drainPortraitReads(){
+ for(const job of portraitJobs.values()){
+  if(job.controller)continue;
+  if(!portraitWanted(job)){
+   portraitJobs.delete(job.id);job.reject(Error('Portrait read cancelled.'));continue;
+  }
+  if(portraitRunning>=portraitLimit)continue;
+  job.controller=new AbortController();portraitRunning++;
+  void runPortraitRead(job);
+ }
+}
+async function runPortraitRead(job){
+ const timeout=setTimeout(()=>job.controller.abort(),18000);
+ try{
+  const jpeg=(await api('photo',{id:job.id},false,job.controller.signal))?.jpeg;
+  if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg))throw Error('Invalid portrait preview.');
+  const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;await image.decode();
+  if(!portraitWanted(job))throw Error('Portrait read cancelled.');
+  rememberPortrait(job.id,jpeg);job.resolve(jpeg);
+ }catch(ex){
+  if(job.scope===portraitJobs&&(ex.status===401||ex.code==='OWNER_CHANGED'))resetPortraitReads();
+  job.reject(ex);
+ }finally{
+  clearTimeout(timeout);
+  if(job.scope.get(job.id)===job)job.scope.delete(job.id);
+  portraitRunning--;drainPortraitReads();
+ }
+}
+function readPortrait(id,active){
+ if(!state||!active())return Promise.reject(Error('Portrait read cancelled.'));
+ const saved=cache.get(id);
+ if(saved){rememberPortrait(id,saved);return Promise.resolve(saved)}
+ const existing=portraitJobs.get(id);
+ if(existing){existing.wanted.add(active);return existing.promise}
+ const job={id,actor:state.actor,scope:portraitJobs,wanted:new Set([active]),controller:null};
+ job.promise=new Promise((resolve,reject)=>{job.resolve=resolve;job.reject=reject});
+ portraitJobs.set(id,job);drainPortraitReads();return job.promise;
+}
 const when=t=>new Date(t).toLocaleString('en-AU',{timeZone:'Australia/Melbourne',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
 const notice=(s,error=false)=>{
  clearTimeout(timer);const n=pop.open?$('#modalmsg'):$('#alert');if(!n)return;
  n.textContent=s;n.className=error?'error warn':'';timer=setTimeout(()=>{n.textContent=''},error?10500:4300);
 };
 const err=e=>notice(e.message||'Please try again.',true);
-async function api(action,fields={},allowOwnerChange=false){
- const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields,...(state&&!allowOwnerChange?{expectedOwner:state.actor}:{})}),cache:'no-store',signal:AbortSignal.timeout(18000)});
+async function api(action,fields={},allowOwnerChange=false,signal=AbortSignal.timeout(18000)){
+ const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields,...(state&&!allowOwnerChange?{expectedOwner:state.actor}:{})}),cache:'no-store',signal});
  const parsed=await response.json().catch(()=>null);
  const data=parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
  if(!response.ok||!data||data.error){
@@ -48,7 +104,7 @@ async function api(action,fields={},allowOwnerChange=false){
 }
 function gate(second=false,code=''){
  artwork.subject='';artwork.height=1920;
- state=null;d=null;pendingPublication=null;cache.clear();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
+ state=null;d=null;pendingPublication=null;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
  root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
  (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
@@ -131,7 +187,7 @@ async function continueVerifiedSession(actor){
   groups=[...(state.published.releasedRounds||allGroups)];render();
   const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
  }catch(e){
-  state=null;d=null;cache.clear();
+  state=null;d=null;resetPortraitReads();
   verifyRecovery('Could not open the confirmed owner workspace. Check the current sign-in again before continuing.');
  }
 }
@@ -180,6 +236,7 @@ function mark(){
  dirty=true;const el=$('#savebar');if(el)el.innerHTML=saveControls();
 }
 function update(x){
+ if(state&&state.actor!==x.actor)resetPortraitReads();
  if(pendingPublication&&pendingPublication.actor!==x.actor)pendingPublication=null;
  state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
 }
@@ -234,7 +291,7 @@ async function openOwnerWorkspace(retrying=false,expectedActor=''){
  }catch(e){
   // Only an explicit application authentication failure opens the OTP gate.
   // Transient errors, a proxy HTML 401, and incomplete reads stay recoverable.
-  state=null;d=null;cache.clear();
+  state=null;d=null;resetPortraitReads();
   if(e.status===401&&e.structured){
    gate();
    if(verified)$('#signerror').textContent='This browser could not open the verified session. Sign in again if needed.';
@@ -610,15 +667,10 @@ async function bindProfile(a,provided=''){
   const id=photoId,retry=$('#portraitRetry'),active=()=>f.isConnected&&id===photoId&&!picture;
   f.dataset.portraitRead='loading';drawPreview();
   try{
-   const cached=cache.get(id),jpeg=cached||(await api('photo',{id}))?.jpeg;
-   if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg))throw Error('Invalid portrait preview.');
+   const scope=portraitJobs,jpeg=await readPortrait(id,active);
    if(!active())return;
-   if(!cached){
-    const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;
-    await image.decode();
-   }
-   if(!active())return;
-   picture=jpeg;cache.set(id,jpeg);f.dataset.portraitRead='';drawPreview();
+   if(scope!==portraitJobs)throw Error('Portrait read cancelled.');
+   picture=jpeg;f.dataset.portraitRead='';drawPreview();
    if(retrying&&(document.activeElement===retry||document.activeElement===document.body))$('#portraitNote')?.focus({preventScroll:true});
   }catch(ex){
    if(!active())return;
@@ -645,7 +697,7 @@ async function prepareEditor(){
  if(changedImage){
   const file=$('#file');
   file.disabled=true;
-  try{photoId=(await api('upload',{jpeg:picture})).id;cache.set(photoId,picture);changedImage=false}
+  try{photoId=(await api('upload',{jpeg:picture})).id;rememberPortrait(photoId,picture);changedImage=false}
   finally{file.disabled=false}
  }
 }
@@ -889,19 +941,53 @@ function diff(next,live){
 }
 function preview(pub){
  if(pub.stage==='hidden')return '<p class="warn">The public lineup, profiles, set times and portraits will be hidden.</p>';
- return (pub.notice?'<div class="tile mb">'+esc(pub.notice)+'</div>':'')+pub.artists.map(a=>'<details><summary class="line"><b>'+esc(a.name)+'</b><small>'+(a.round?'Round '+a.round+' · ':'')+(a.start?publicTime(a.start)+' to '+publicTime(a.end):'Times hidden')+'</small></summary><div class="tile stack tight">'+
+ return '<div class="tile mb" data-preview-notice '+(pub.notice?'':'hidden')+'>'+esc(pub.notice)+'</div>'+pub.artists.map(a=>'<details><summary class="line"><b>'+esc(a.name)+'</b><small>'+(a.round?'Round '+a.round+' · ':'')+(a.start?publicTime(a.start)+' to '+publicTime(a.end):'Times hidden')+'</small></summary><div class="tile stack tight">'+
  (a.photo?'<img loading="lazy" width="140" alt="Approved portrait" data-picture="'+a.photo.split('=')[1]+'">':'')+
  Object.entries(labels).filter(([k])=>a[k]&&k!=='name').map(([k,l])=>'<div><span class="tag">'+l+'</span><p>'+esc(a[k])+'</p></div>').join('')+(!a.bio&&!a.genres&&!a.photo?'<p>Artist card · no bio or image</p>':'')+'</div></details>').join('');
 }
-function portraits(scope=document){
- scope.querySelectorAll('[data-picture]').forEach(async el=>{
-  if(el.hasAttribute('src')||el.dataset.loading)return;
-  el.dataset.loading='true';
-  const id=el.dataset.picture;
-  try{const jpeg=cache.get(id)||(await api('photo',{id})).jpeg;if(!jpeg)throw Error('No portrait');cache.set(id,jpeg);el.src='data:image/jpeg;base64,'+jpeg}
-  catch{el.alt='Image preview unavailable'}finally{delete el.dataset.loading}
- });
+// Native details hide an image visually, but loading=lazy does not defer
+// a JavaScript API request. Fetch only when its enclosing review is open.
+function portraitVisible(el){
+ return el.isConnected&&!el.closest('details:not([open]),dialog:not([open]),[hidden]');
 }
+async function showPortrait(el,retrying=false){
+ if(!portraitVisible(el)||el.hasAttribute('src')||el.dataset.loading||(!retrying&&el.dataset.failed))return;
+ const id=el.dataset.picture,scope=portraitJobs,active=()=>portraitVisible(el)&&id===el.dataset.picture;
+ const label=el.dataset.portraitLabel||el.alt;el.dataset.portraitLabel=label;
+ const retry=el._portraitRetry,returnFocus=retrying&&document.activeElement===retry;
+ el.dataset.loading='true';el.alt='Loading '+label;
+ if(retry)retry.disabled=true;
+ try{
+  const jpeg=await readPortrait(id,active);
+  if(!active())return;
+  if(scope!==portraitJobs)throw Error('Portrait read cancelled.');
+  el.src='data:image/jpeg;base64,'+jpeg;el.alt=label;delete el.dataset.failed;
+  if(returnFocus&&(document.activeElement===retry||document.activeElement===document.body)){
+   el.tabIndex=-1;el.focus({preventScroll:true});
+  }
+  if(retry)retry.hidden=true;
+ }catch{
+  if(!active())return;
+  el.alt='Image preview unavailable';el.dataset.failed='true';
+  const button=retry||document.createElement('button');
+  if(!retry){
+   button.type='button';button.textContent='Retry portrait';button.setAttribute('aria-label','Retry '+label);
+   button.onclick=()=>void showPortrait(el,true);
+   el._portraitRetry=button;el.insertAdjacentElement('afterend',button);
+  }
+  button.hidden=false;button.disabled=false;
+  if(returnFocus&&document.activeElement===document.body)button.focus({preventScroll:true});
+ }finally{
+  delete el.dataset.loading;
+  if(retry)retry.disabled=false;
+ }
+}
+function portraits(scope=document){
+ scope.querySelectorAll('[data-picture]').forEach(el=>void showPortrait(el));
+}
+document.addEventListener('toggle',e=>{
+ if(e.target instanceof HTMLDetailsElement&&e.target.open&&e.target.isConnected)portraits(e.target);
+},true);
 function groupPicker(){
  if(stage!=='rounds')return '';
  return '<div class="tile stack tight"><div class="row"><b>Rounds visible to guests</b>'+btn('allRounds',groups.length===5?'Clear selection':'Select all','mini')+'</div>'+
@@ -1025,10 +1111,11 @@ function publish(){
  $('[name=notice]').oninput=e=>{d.notice=e.target.value;mark();publicationCheck()};publicationCheck();
 }
 function publicationCheck(){
- const out=$('#releaseCheck'),list=$('#releaseList');list.hidden=true;list.innerHTML='';
+ const out=$('#releaseCheck'),list=$('#releaseList');
+ const clearPreview=()=>{list.hidden=true;list.innerHTML='';list._previewKey=null};
  const errs=issues(d,stage,selection());
- if(errs.length){out.innerHTML='<div class="errors"><b>'+errs.length+' checks remaining</b><p class="mt">'+errs.map(esc).join('<br>')+'</p></div>';return}
- let next;try{next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection())}catch(e){out.textContent=e.message;return}
+ if(errs.length){clearPreview();out.innerHTML='<div class="errors"><b>'+errs.length+' checks remaining</b><p class="mt">'+errs.map(esc).join('<br>')+'</p></div>';return}
+ let next;try{next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection())}catch(e){clearPreview();out.textContent=e.message;return}
  const changes=diff(next,state.published);
  out.innerHTML='<div class="row"><b>'+changes.length+' changes to review</b>'+(dirty?btn('save','Save draft first','main'):changes.length?btn('confirmRelease',stage==='hidden'?'Withdraw lineup':'Review release',stage==='hidden'?'danger':'main'):'<span class="pill">Up to date</span>')+'</div>'+
  withheldReview(withheldProfiles(d,stage))+
@@ -1036,7 +1123,16 @@ function publicationCheck(){
  reviewProfilesForRelease(profileReview(state.published,next))+
  (changes.length?'<details class="mt"><summary>Compare with public version</summary><p class="mt">'+changes.map(esc).join('<br>')+'</p></details>':'');
  mountProfileReview(out);
- list.hidden=false;list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);portraits(list);
+ // An announcement edit changes neither the artist projection nor its photos.
+ // Keep any expanded cards, image reads, focus and scroll position intact.
+ const key=JSON.stringify([next.stage,next.artists]);
+ if(list._previewKey!==key){
+  list.innerHTML='<h3 class="mb">Guest preview</h3>'+preview(next);list._previewKey=key;
+ }else{
+  const announcement=list.querySelector('[data-preview-notice]');
+  if(announcement){announcement.textContent=next.notice;announcement.hidden=!next.notice}
+ }
+ list.hidden=false;portraits(list);
 }
 // The server's optimistic version guard prevents a repeated write from
 // silently overwriting another owner. A missing or partial acknowledgement
@@ -1601,12 +1697,12 @@ function replacementSkip(a,invites,published,saved){
  return '';
 }
 const jpegHash=async jpeg=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(jpeg))),v=>v.toString(16).padStart(2,'0')).join('');
-async function replacementBefore(id){
- const jpeg=cache.get(id)||(await api('photo',{id}))?.jpeg;
- if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg)||await jpegHash(jpeg)!==id)
-  throw Error('Current portrait could not be verified.');
- const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;await image.decode();
- cache.set(id,jpeg);return jpeg;
+async function replacementBefore(id,active){
+ const jpeg=await readPortrait(id,active);
+ // Replacement requires an exact content-addressed before-image, including
+ // cached uploads. A valid decoded image alone is not sufficient here.
+ if(await jpegHash(jpeg)!==id)throw Error('Current portrait could not be verified.');
+ return jpeg;
 }
 function choosePortraitBatch(){
  portraitReview=null;portraitDialog=true;
@@ -1656,7 +1752,7 @@ async function previewPortraitBatch(){
    throw Error('This portrait is repeated or already attached to an artist. Check '+file.name+'.');
   let before='';
   if(replace){
-   try{before=await replacementBefore(a.photo)}
+   try{before=await replacementBefore(a.photo,active)}
    catch(e){
     if(!active())return;
     if(e.status===401||e.code==='OWNER_CHANGED')throw e;
@@ -1712,7 +1808,7 @@ async function applyPortraitBatch(){
     throw Error('The service returned an invalid or repeated portrait. Stop and review.');
    const copy=structuredClone(d),target=copy.artists.find(a=>a.id===r.id);
    target.photo=id;target.profileOK=false;target.photoOK=false;
-   d=sanitise(copy);cache.set(id,r.jpeg);mark();done.push(r.name);completed.add(r.id);
+   d=sanitise(copy);rememberPortrait(id,r.jpeg);mark();done.push(r.name);completed.add(r.id);
   }
  }catch(ex){
   failure=ex.status===401?'Sign in again before saving or retrying the remaining images.':ex.message||'An upload failed. Review the remaining images.';
@@ -1921,7 +2017,7 @@ async function applyArtistReply(){
  pop.close();await edit(current);notice('Artist reply reviewed. Public release unchanged.');
 }
 function sessionDialog(ex){
- backupRecovery=null;
+ resetPortraitReads();backupRecovery=null;
  const changed=ex.code==='OWNER_CHANGED';
  modal(changed?'Your owner session changed':'Check your session',
   '<p>'+esc(ex.message)+'</p>'+
