@@ -204,3 +204,10 @@ button.main:hover,.btn.main:hover{background:#ddd;color:#000}
 button:focus-visible,a:focus-visible{box-shadow:0 0 0 2px #000}
 @media(max-width:840px){aside .mobile button{min-height:40px}#view :is(input,select,textarea,button){scroll-margin-block:155px 95px}}
 @media(prefers-reduced-motion:no-preference){button,.btn{transition:background-color .15s,border-color .15s,color .15s}}
+
+/* Keep cancellation reachable in long reviews without pinning the release
+   action or covering the keyboard target. Padding follows the actual title. */
+#pop{scroll-padding-block:calc(var(--dialog-head-height,80px) + 10px) 12px}
+#pop .dialog-head{position:sticky;top:0;z-index:3;background:#161616;box-shadow:0 8px 8px #161616;align-items:center;flex-wrap:nowrap;gap:10px;padding:8px 0}
+#pop .dialog-head h2{flex:1;min-width:0;font-size:clamp(22px,4vw,30px)}
+#pop .dialog-head button{flex:none;min-height:44px}

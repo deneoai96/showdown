@@ -135,9 +135,39 @@ async function continueVerifiedSession(actor){
   verifyRecovery('Could not open the confirmed owner workspace. Check the current sign-in again before continuing.');
  }
 }
+// Native dialog focus restoration loses the opener when an action temporarily
+// disables it. Keep the original control through successive review steps.
+let actionTrigger=null,dialogReturn=null;
+const dialogHeaderSize=new ResizeObserver(()=>{
+ const head=$('#pop .dialog-head');
+ if(head)pop.style.setProperty('--dialog-head-height',head.offsetHeight+'px');
+});
 function modal(title,body){
- pop.innerHTML='<div class="row mb"><h2 id="dlgtitle">'+esc(title)+'</h2>'+btn('close','Close')+'</div><div class="stack tight">'+body+'<p id="modalmsg" role="alert"></p></div>';
+ if(!pop.open)dialogReturn=actionTrigger?.isConnected&&!pop.contains(actionTrigger)?actionTrigger:document.activeElement;
+ dialogHeaderSize.disconnect();
+ pop.innerHTML='<div class="dialog-head row mb"><h2 id="dlgtitle" tabindex="-1">'+esc(title)+'</h2>'+btn('close','Close')+'</div><div class="stack tight">'+body+'<p id="modalmsg" role="alert"></p></div>';
  if(!pop.open)pop.showModal();
+ const head=$('#pop .dialog-head');
+ pop.style.setProperty('--dialog-head-height',head.offsetHeight+'px');
+ dialogHeaderSize.observe(head);
+ pop.scrollTop=0;$('#dlgtitle').focus({preventScroll:true});
+}
+// Chromium may consider a checkbox visible underneath sticky chrome on
+// short displays. After native focus scrolling, expose its full focus ring.
+pop.addEventListener('focusin',e=>{
+ const target=e.target;
+ requestAnimationFrame(()=>{
+  const head=$('#pop .dialog-head');
+  if(!pop.open||document.activeElement!==target||!head||head.contains(target))return;
+  const top=head.getBoundingClientRect().bottom+8;
+  const rect=target.getBoundingClientRect();
+  if(rect.top<top)pop.scrollTop+=rect.top-top;
+ });
+});
+function focusWorkspace(){
+ const title=$('#view h1')||$('#view h2');
+ if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
+ else $('nav button.selected')?.focus({preventScroll:true});
 }
 function heading(title,lead,side=''){
  return '<div class="row"><div><h1>'+esc(title)+'</h1><p class="lead">'+esc(lead)+'</p></div>'+side+'</div>';
@@ -1967,10 +1997,10 @@ async function action(key,v){
    if(!Object.hasOwn(reviewQueues,status)||!Object.hasOwn(ownerQueues,owner))throw Error('Unknown artist queue.');
    filter=status;ownerQueue=owner;search='';page='artists';render();window.scrollTo(0,0);$('#find')?.focus();return;
   }
-  page=v;render();window.scrollTo(0,0);return;
+  page=v;render();window.scrollTo(0,0);focusWorkspace();return;
  case 'discard':if(confirm('Discard your local edits and reload the saved draft?'))await load();return;
  case 'refresh':await load();return;
- case 'clearActivity':activitySearch='';activityKind='';activity();return;
+ case 'clearActivity':activitySearch='';activityKind='';activity();$('#activitySearch')?.focus();return;
  case 'recoverBackup':openBackupFile();return;
  case 'previewBackup':await previewBackup();return;
  case 'clearBackupSelection':all('#backupReview [name=backupField]').forEach(el=>{el.checked=false});updateBackupReview();return;
@@ -2125,7 +2155,7 @@ document.addEventListener('click',async e=>{
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
- busy=true;b.disabled=true;
+ busy=true;actionTrigger=b;b.disabled=true;
  try{
   // A newly selected portrait has not marked the editor dirty until decoding
   // completes. Never let a clean-looking tab abandon the pending selection.
@@ -2144,19 +2174,23 @@ document.addEventListener('click',async e=>{
    modal('Saved draft changed', '<p>'+esc(ex.message)+'</p><p>Your copy can contain private notes. Store it securely.</p>'+btn('backup','Download my draft')+btn('reload','Reload saved version'));
   }else err(ex)
  }finally{
-  busy=false;b.disabled=false;
+  busy=false;actionTrigger=null;b.disabled=false;
   if((transition||key==='submitArtist')&&card?.isConnected&&b.isConnected&&!pop.open&&document.activeElement===document.body)
    b.focus({preventScroll:true});
  }
 });
 pop.addEventListener('cancel',e=>{if(portraitUploading||publicationSending)e.preventDefault()});
-pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
+pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const opener=dialogReturn;dialogReturn=null;dialogHeaderSize.disconnect();const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
   if(portraitDialog){portraitDialog=false;$('[data-act=portraitBatch]')?.focus({preventScroll:true})}
   if(restoreTarget){const id=restoreTarget.past.revision;restoreTarget=null;all('[data-act=past]').find(b=>+b.dataset.val===id)?.focus()}
  if(pendingFit){pendingFit=null;$('[data-act=arrange]')?.focus()}
- if(pendingSlot){focusArtist(pendingSlot.command.id);pendingSlot=null}}});
+ if(pendingSlot){focusArtist(pendingSlot.command.id);pendingSlot=null}
+ if(document.activeElement===document.body||pop.contains(document.activeElement)){
+  if(opener?.isConnected&&!opener.disabled&&opener!==document.body)opener.focus({preventScroll:true});
+  else if(state)focusWorkspace();
+ }}});
 addEventListener('beforeunload',e=>{if(dirty||reading||$('#profile')?.inert){e.preventDefault();e.returnValue=''}});
 async function start(){
  if(review){
