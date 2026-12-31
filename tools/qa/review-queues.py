@@ -39,8 +39,9 @@ def exercise(browser, width, actor):
     public[7]['bio'] = 'Synthetic earlier bio'
     public[8].update(photo='https://showdownaus.com/api/portrait?id=' + 'd' * 64,
                      bio='Synthetic earlier bio')
-    fixture = dict(actor=actor, version=1, draft=dict(artists=artists),
-                   published=dict(stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
+    fixture = dict(actor=actor, version=1, initialRevision=1,
+                   draft=dict(artists=artists, notice='', length=10, change=2, reset=5, welcome=10, awards=10),
+                   published=dict(schema=1, event='melbourne-2027', notice='', stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
                                   artists=public),
                    invites=[dict(artist='fixture-10', suggestion={'name': 'Synthetic reply'}),
                             dict(artist='fixture-11', suggestion={'name': 'Synthetic reply'}),

@@ -35,9 +35,12 @@ const notice=(s,error=false)=>{
 const err=e=>notice(e.message||'Please try again.',true);
 async function api(action,fields={},allowOwnerChange=false){
  const response=await fetch('/api/backstage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields,...(state&&!allowOwnerChange?{expectedOwner:state.actor}:{})}),cache:'no-store',signal:AbortSignal.timeout(18000)});
- const data=await response.json().catch(()=>({error:'Backstage is unavailable. Check the deployment.'}));
- if(!response.ok||data.error){
-  const e=new Error(data.error||'Check the connection.');e.status=response.status;e.code=data.code;throw e;
+ const parsed=await response.json().catch(()=>null);
+ const data=parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
+ if(!response.ok||!data||data.error){
+  const reported=typeof data?.error==='string'&&!!data.error;
+  const e=new Error(reported?data.error:'Backstage is unavailable. Check the connection.');
+  e.status=response.status;e.code=data?.code;e.structured=reported;throw e;
  }
  if(rehearsal&&response.headers.has('X-Rehearsal-Code'))data.localCode=response.headers.get('X-Rehearsal-Code');
  return data;
@@ -55,7 +58,12 @@ function gate(second=false,code=''){
   e.preventDefault();const form=e.target,b=form.querySelector('[type=submit]');b.disabled=true;
   try{
    const r=await api(second?'verify':'login',Object.fromEntries(new FormData(form)));
-   if(!second)gate(true,r.localCode||'');else {page='home';await load()}
+   if(!second)gate(true,r.localCode||'');else {
+    if(r.ok!==true)throw Error('Could not confirm sign-in. Check the connection.');
+    // The code is already redeemed. Never leave a consumed code on screen
+    // when the subsequent workspace read fails.
+    await openOwnerWorkspace(false,true);
+   }
   }catch(e){if($('#signerror'))$('#signerror').textContent=e.message}finally{b.disabled=false}
  };
 }
@@ -76,8 +84,65 @@ function mark(){
 function update(x){
  state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
 }
-async function load(allowOwnerChange=false){
- update(await api('load',{},allowOwnerChange));stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
+async function load(allowOwnerChange=false,checkStartup=false){
+ const next=await api('load',{},allowOwnerChange);
+ if(checkStartup)checkOwnerSnapshot(next);
+ update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
+}
+// A partial response is not an empty workspace or an invitation to sign in.
+// Validate without normalising or changing the actual returned saved draft.
+function checkOwnerSnapshot(x){
+ const invalid=()=>{throw Error('Incomplete Backstage workspace.')};
+ if(!x||!['Dene','Joel'].includes(x.actor)||!Number.isSafeInteger(x.version)||x.version<0||
+    !Number.isSafeInteger(x.initialRevision)||x.initialRevision<0||
+    !Array.isArray(x.history)||!x.history.every(h=>h&&typeof h==='object')||
+    !Array.isArray(x.invites)||!x.invites.every(i=>i&&typeof i==='object'))invalid();
+ const draft=sanitise(x.draft),live=x.published,ids=new Set(draft.artists.map(a=>a.id));
+ if(!live||live.schema!==1||live.event!=='melbourne-2027'||!Object.hasOwn(options,live.stage)||
+    !Number.isSafeInteger(live.revision)||live.revision<x.initialRevision||
+    typeof live.publishedAt!=='string'||!Number.isFinite(Date.parse(live.publishedAt))||
+    !Array.isArray(live.artists)||live.artists.length!==(live.stage==='hidden'?0:ids.size)||
+    new Set(live.artists.map(a=>a?.id)).size!==live.artists.length||
+    !live.artists.every(a=>a&&ids.has(a.id)&&typeof a.name==='string')||
+    !x.invites.every(i=>ids.has(i.artist)))invalid();
+ if(live.releasedRounds!==undefined&&(!Array.isArray(live.releasedRounds)||
+    live.stage!=='rounds'||!live.releasedRounds.length||
+    new Set(live.releasedRounds).size!==live.releasedRounds.length||
+    !live.releasedRounds.every(n=>allGroups.includes(n))))invalid();
+}
+let ownerLoading=false;
+function ownerLoadScreen(verified){
+ root.innerHTML='<div class="gate"><div id="ownerLoad" data-verified="'+(verified?'yes':'no')+'">'+crest+
+  '<h1 id="ownerLoadTitle" tabindex="-1">Backstage</h1><p id="ownerLoadStatus" role="status" aria-live="polite"></p>'+
+  btn('retryOwnerLoad','Retry connection','main full','','id="ownerLoadRetry" hidden aria-describedby="ownerLoadStatus"')+'</div></div>';
+}
+async function openOwnerWorkspace(retrying=false,verified=false){
+ if(ownerLoading||state||review)return;
+ ownerLoading=true;
+ if(!$('#ownerLoad'))ownerLoadScreen(verified);
+ verified=$('#ownerLoad').dataset.verified==='yes';
+ const status=$('#ownerLoadStatus'),button=$('#ownerLoadRetry');
+ button.disabled=true;
+ status.textContent='Checking your current sign-in and saved workspace. No new sign-in code is being sent.';
+ try{
+  page='home';await load(false,true);
+  if(retrying||verified){const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
+ }catch(e){
+  // Only an explicit application authentication failure opens the OTP gate.
+  // Transient errors, a proxy HTML 401, and incomplete reads stay recoverable.
+  state=null;d=null;cache.clear();
+  if(e.status===401&&e.structured){
+   gate();
+   if(verified)$('#signerror').textContent='This browser could not open the verified session. Sign in again if needed.';
+   if(retrying||verified)$('[name=email]')?.focus({preventScroll:true});
+   return;
+  }
+  if(!status.isConnected)ownerLoadScreen(verified);
+  $('#ownerLoadStatus').textContent=(e.status===429?'Too many checks. Wait a little before retrying.':'Could not open your workspace. Your sign-in may still be valid.')+
+   ' No new sign-in code has been sent.';
+  const retry=$('#ownerLoadRetry');retry.hidden=false;retry.disabled=false;
+  if(retrying)retry.focus({preventScroll:true});else $('#ownerLoadTitle').focus({preventScroll:true});
+ }finally{ownerLoading=false;if(button.isConnected)button.disabled=false}
 }
 async function write(action,data={}){
  const result=await api(action,{version:state.version,...data});
@@ -1574,6 +1639,7 @@ async function resumeSession(){
 }
 async function action(key,v){
  switch(key){
+ case 'retryOwnerLoad':if(!review&&$('#ownerLoad'))await openOwnerWorkspace(true);return;
  case 'retryArtistRead':if(review&&!$('#profile'))await openArtistReview();return;
  case 'close':pop.close();return;
  case 'gate':gate();return;
@@ -1799,6 +1865,6 @@ async function start(){
   await openArtistReview();
   return;
  }
- try{await load()}catch(e){gate();if(e.status!==401)notice(e.message,true)}
+ await openOwnerWorkspace();
 }
 start();

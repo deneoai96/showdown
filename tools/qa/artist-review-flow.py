@@ -19,9 +19,9 @@ def exercise(browser, width, actor):
         notes='Existing owner note' if i == 2 else '', locked=i == 0,
         **({'round': 1, 'start': 425, 'end': 435} if i == 0 else {})
     ) for i in range(25)]
-    published = dict(stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
+    published = dict(schema=1, event='melbourne-2027', notice='', stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
                      artists=[dict(id=a['id'], name=a['name'], instagram=a['instagram']) for a in artists])
-    state = dict(actor=actor, version=8, draft=dict(artists=copy.deepcopy(artists),
+    state = dict(actor=actor, version=8, initialRevision=1, draft=dict(artists=copy.deepcopy(artists),
                  notice='', length=10, change=2, reset=5, welcome=10, awards=10),
                  published=copy.deepcopy(published), invites=[], history=[])
     before = copy.deepcopy(state)

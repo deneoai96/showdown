@@ -29,10 +29,10 @@ def exercise(browser, width, actor, fail=False):
     ) for i in range(25)]
     artists[1].update(photo='b'*64, credit='Existing credit', photoOK=True)
     artists[3]['credit'] = 'Credit awaiting photo'
-    published = dict(stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
+    published = dict(schema=1, event='melbourne-2027', notice='', stage='lineup', revision=4, publishedAt='2026-12-29T00:00:00Z',
                      artists=[dict(id=a['id'], name=a['name'], instagram=a['instagram']) for a in artists])
     published['artists'][7]['photo'] = '/api/portrait/synthetic-existing'
-    state = dict(actor=actor, version=8, draft=dict(artists=copy.deepcopy(artists), notice='',
+    state = dict(actor=actor, version=8, initialRevision=1, draft=dict(artists=copy.deepcopy(artists), notice='',
                  length=10, change=2, reset=5, welcome=10, awards=10),
                  published=copy.deepcopy(published), invites=[
                     dict(artist='fixture-2', expires=9999999999999),
