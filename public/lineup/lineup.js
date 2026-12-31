@@ -301,6 +301,16 @@ function closeProfile() {
   }
 }
 
+// Preserve only public navigation from a direct profile link. Search text,
+// saved IDs and other query parameters never go into the return URL.
+function returnToGuide() {
+  const params = new URLSearchParams();
+  if (view !== 'artists') params.set('view', view);
+  if (round && view !== 'saved') params.set('round', round);
+  const query = params.toString();
+  history.replaceState(null, '', '/lineup/' + (query ? '?' + query : ''));
+}
+
 function leaveProfile() {
   cancelCheckout();
   cancelCalendar();
@@ -665,6 +675,9 @@ function syncTickets() {
 async function buyTickets(event) {
   const control = event.currentTarget;
   if (checkout || !listing || document.hidden || control.hidden) return;
+  // A delayed shared profile must not open over a newer ticket request.
+  // Drop that navigation before even a queued lineup read can complete.
+  if (control === $('tickets') && !dialog.open && artistId()) returnToGuide();
   const before = JSON.stringify(listing);
   const status = dialog.open ? $('feedback') : $('status');
   const request = {control, status};
