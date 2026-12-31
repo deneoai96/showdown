@@ -164,6 +164,50 @@ def exercise(browser, width):
     allowed(top)
     expect(page.locator('#emptyTitle')).to_have_text('Stay tuned')
 
+    # A shared artist link can land during a lineup-only outage. A recovered
+    # feed must not open the old modal over an explicit header checkout.
+    def shared_outage():
+        nonlocal feed, snapshot
+        feed, snapshot = None, EVENT
+        navigations.clear()
+        page.goto(HOME + '?artist=fixture-7&view=saved&private=discard')
+        expect(page.locator('#emptyTitle')).to_have_text('Lineup unavailable')
+        expect(top).to_be_visible()
+        settle()
+        feed = FEED
+        reads.clear()
+
+    shared_outage()
+    allowed(top)
+    expect(page.locator('#profile')).to_be_hidden()
+    assert page.url == HOME + '?view=saved'
+
+    # A queued poll can recover before the click's own check. Still demand
+    # the second snapshot and honour a withdrawal before leaving SHOWDOWN.
+    shared_outage()
+    hold(poll)
+    top.click()
+    snapshot = WITHDRAWN
+    finish()
+    expect(top).to_be_hidden()
+    assert not navigations and reads.count('/event.json') == 2
+    expect(page.locator('#profile')).to_be_hidden()
+
+    shared_outage()
+    snapshot = dict(EVENT, address='Synthetic correction')
+    top.click()
+    settle()
+    expect(page.locator('#status')).to_contain_text('changed')
+    expect(page.locator('#profile')).to_be_hidden()
+    assert not navigations
+
+    shared_outage()
+    hold(top.click)
+    page.keyboard.press('Escape')
+    finish()
+    assert not navigations
+    expect(page.locator('#profile')).to_be_hidden()
+
     for invalid in (None, WITHDRAWN, dict(EVENT, ticket_url=RA + '?unexpected'),
                     dict(EVENT, slug='different-event')):
         open_guide()
