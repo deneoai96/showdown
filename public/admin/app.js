@@ -890,34 +890,77 @@ function placement(a){
 const mins=m=>Number.isInteger(m)?String(Math.floor((m+1020)%1440/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'):'';
 function minutes(v){if(!v)return undefined;const [h,m]=v.split(':').map(Number);return (h*60+m-1020+1440)%1440}
 const knobNames={length:'Set length',change:'Changeover',reset:'Round reset',welcome:'Welcome',awards:'Awards'};
+// Keep schedule controls and the open validation disclosure mounted while
+// editing. Replacing them on every change loses focus, scroll and pending clicks.
+const inVenue=m=>Number.isInteger(m)&&m>=0&&m<=540;
+const validSet=a=>inVenue(a.start)&&inVenue(a.end)&&a.end>a.start;
+function setRowStatus(row,a){
+ const label=key=>a[key]!=null&&!inVenue(a[key])?'Outside venue hours':stamp(a[key]);
+ const backwards=inVenue(a.start)&&inVenue(a.end)&&a.end<=a.start;
+ row.querySelector('small').textContent=label('start')+' to '+label('end')+
+  (backwards?' · End must be after start':'');
+ row.querySelectorAll('[data-time]').forEach(el=>{
+  const value=a[el.dataset.time],invalid=value!=null&&!inVenue(value)||(el.dataset.time==='end'&&backwards);
+  if(invalid)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');
+ });
+}
 function stats(){
+ const timingErrors=[];
+ all('[data-knob]').forEach(el=>{
+  const [lo,hi]=knobs[el.name],value=d[el.name];
+  if(!Number.isInteger(value)||value<lo||value>hi){
+   timingErrors.push(knobNames[el.name]+' needs '+lo+' to '+hi+' whole minutes.');
+   el.setAttribute('aria-invalid','true');
+  }else el.removeAttribute('aria-invalid');
+ });
  const left=540-d.length*25-d.change*20-d.reset*5-d.welcome-d.awards;
- const errors=issues(d,'times');
- $('#budget').innerHTML='<div class="row"><div><span class="eyebrow">If all sets are '+d.length+' min</span><h2 class="'+(left<0?'warn':'accent')+'">'+(left<0?-left+' min over':left+' min spare')+'</h2></div><div><span class="eyebrow">Sets entered</span><h2>'+d.artists.filter(a=>a.end>a.start).length+' / 25</h2></div>'+btn('arrange','Fit unlocked sets','main')+'</div>'+
- '<p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p>';
- $('#checks').innerHTML=errors.length?'<details class="errors"><summary>'+errors.length+' timing or approval checks · review before publishing</summary><p class="mt">'+errors.map(esc).join('<br>')+'</p></details>':'<p class="accent">Timetable fits · '+(540-Math.max(...d.artists.map(a=>a.end))-d.awards-d.reset)+' minutes spare after final checks and awards</p>';
+ const errors=[...timingErrors,...issues(d,'times')];
+ const budget=$('#scheduleBudgetValue');
+ $('#scheduleBudgetLabel').textContent=timingErrors.length?'Time budget unavailable':'If all sets are '+d.length+' min';
+ budget.textContent=timingErrors.length?'Check timing inputs':left<0?-left+' min over':left+' min spare';
+ budget.className=timingErrors.length||left<0?'warn':'accent';
+ $('#scheduleSets').textContent=d.artists.filter(validSet).length+' / 25';
+ const details=$('#scheduleErrors'),ready=$('#scheduleReady');
+ details.hidden=!errors.length;ready.hidden=!!errors.length;
+ $('#scheduleErrorCount').textContent=errors.length+' timing or approval checks · review before publishing';
+ $('#scheduleErrorList').innerHTML=errors.map(esc).join('<br>');
+ ready.textContent=errors.length?'':'Timetable fits · '+(540-Math.max(...d.artists.map(a=>a.end))-d.awards-d.reset)+' minutes spare after final checks and awards';
+}
+function scheduleChanged(){
+ // Once dirty the save controls are already present. Do not recreate them
+ // on a later field change or swallow a click on Save during native blur.
+ if(!dirty)mark();
+ stats();
 }
 function times(){
  const allocated=d.artists.filter(a=>a.round);
  $('#view').innerHTML=heading('Set times','Saturday 23 January 5 pm to Sunday 24 January 2 am, Melbourne time. Enter minutes below.',jump('rounds','Edit groups'))+
- '<div class="card stack"><div class="timings">'+Object.entries(knobs).map(([k,[lo,hi]])=>input(knobNames[k],k,d[k],'type="number" data-knob min="'+lo+'" max="'+hi+'"')).join('')+'</div><div id="budget"></div><div id="checks"></div></div>'+
+ '<div class="card stack"><div class="timings">'+Object.entries(knobs).map(([k,[lo,hi]])=>input(knobNames[k],k,d[k],'type="number" data-knob min="'+lo+'" max="'+hi+'"')).join('')+'</div><div id="budget"><div class="row"><div><span class="eyebrow" id="scheduleBudgetLabel"></span><h2 id="scheduleBudgetValue"></h2></div><div><span class="eyebrow">Sets entered</span><h2 id="scheduleSets"></h2></div>'+btn('arrange','Fit unlocked sets','main')+'</div>'+
+ '<p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p></div>'+
+ '<div id="checks"><details id="scheduleErrors" class="errors" hidden><summary id="scheduleErrorCount"></summary><p id="scheduleErrorList" class="mt"></p></details><p id="scheduleReady" class="accent" hidden></p></div></div>'+
  (!allocated.length?'<div class="card"><h3>Waiting for round groups</h3><p class="muted mt">Assign the 25 DJs before fitting their sets. You can test the time budget above now.</p></div>':'')+
  [1,2,3,4,5].map(i=>{
   const group=allocated.filter(a=>a.round===i);if(!group.length)return '';
   return '<div class="card"><div class="row mb"><h3>Round '+i+'</h3><span class="tag">Start &nbsp; / &nbsp; End &nbsp; / &nbsp; Lock</span></div>'+
-   group.map(a=>'<div class="set" data-set="'+a.id+'"><strong>'+esc(a.name)+'<small>'+stamp(a.start)+' to '+stamp(a.end)+'</small></strong>'+
-   ['start','end'].map(k=>'<input type="time" aria-label="'+esc(a.name)+' '+k+'" value="'+mins(a[k])+'" data-time="'+k+'" '+(a.locked?'disabled':'')+'>').join('')+
+   group.map(a=>'<div class="set" data-set="'+a.id+'"><strong>'+esc(a.name)+'<small id="schedule-'+a.id+'"></small></strong>'+
+   ['start','end'].map(k=>'<input type="time" aria-label="'+esc(a.name)+' '+k+'" aria-describedby="schedule-'+a.id+'" value="'+mins(a[k])+'" data-time="'+k+'" '+(a.locked?'disabled':'')+'>').join('')+
    '<label class="check"><input type="checkbox" aria-label="Lock '+esc(a.name)+'" '+(a.locked?'checked':'')+'></label></div>').join('')+'</div>';
  }).join('')+
  '<div class="buttons">'+btn('sheet','Print private running sheet')+jump('publish','Go to publisher')+'</div>';
- all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;mark();stats()});
+ all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;scheduleChanged()});
  all('[data-set]').forEach(row=>{
   const a=byId(row.dataset.set);
-  row.querySelector('[type=checkbox]').onchange=e=>{a.locked=e.target.checked;mark();times()};
-  row.querySelectorAll('[data-time]').forEach(el=>el.onchange=()=>{
+  const inputs=[...row.querySelectorAll('[data-time]')];
+  row.querySelector('[type=checkbox]').onchange=e=>{
+   a.locked=e.target.checked;
+   inputs.forEach(el=>el.disabled=a.locked);
+   scheduleChanged();
+  };
+  inputs.forEach(el=>el.onchange=()=>{
    a[el.dataset.time]=minutes(el.value);
-   row.querySelector('small').textContent=stamp(a.start)+' to '+stamp(a.end);mark();stats();
+   setRowStatus(row,a);scheduleChanged();
   });
+  setRowStatus(row,a);
  });stats();
 }
 function sheet(){
