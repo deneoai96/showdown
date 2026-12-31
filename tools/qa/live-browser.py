@@ -3,6 +3,7 @@
 Run after the Node deployment check, from the repository root. No login,
 production mutations, fixture injection, external navigation or checkout.
 """
+import base64
 import hashlib
 import json
 import os
@@ -54,8 +55,29 @@ def permitted(host, url, method):
 
 
 def portrait_matches(url, content_type, body):
+    # Backstage stores SHA-256 of the canonical base64 JPEG text. The guest
+    # endpoint serves decoded bytes, so reconstruct the exact upload input.
     return (content_type.split(';')[0].strip().lower() == 'image/jpeg' and
-            bool(body) and hashlib.sha256(body).hexdigest() == urlsplit(url).query[3:])
+            5 <= len(body) <= 220000 and
+            body.startswith(b'\xff\xd8\xff') and body.endswith(b'\xff\xd9') and
+            urlsplit(url).query == 'id=' + hashlib.sha256(base64.b64encode(body)).hexdigest())
+
+
+def check_portrait(photo, artist):
+    if not artist.get('photo'):
+        expect(photo).to_have_count(0)
+        return
+    path = urlsplit(artist['photo'])
+    expect(photo).to_have_count(1)
+    expect(photo).to_have_attribute('src', path.path + '?' + path.query)
+    expect(photo).to_be_visible()
+    # A broken image can have a visible box, and the guest UI removes it
+    # on error. Check the actual element after decoding as well.
+    decoded = photo.evaluate("""async img => {
+        await img.decode();
+        return img.isConnected && img.naturalWidth > 0 && img.naturalHeight > 0;
+    }""")
+    require(decoded, 'Public portrait failed to render')
 
 
 def smoke(browser, host, width, height):
@@ -92,7 +114,7 @@ def smoke(browser, host, width, height):
                 snapshots[path] = data
             if path == '/api/portrait' and not portrait_matches(
                     request.url, response.headers.get('content-type', ''), response.body()):
-                errors.append('Portrait type or content hash differs')
+                errors.append('Portrait type, JPEG bytes or content hash differs')
                 return route.abort()
             route.fulfill(response=response)
         except Exception:
@@ -166,9 +188,13 @@ def smoke(browser, host, width, height):
 
         phase = 'public artist profiles'
         for index, id in enumerate(IDS, 1):
-            phase = f'public artist profile {index}/25'
+            phase = f'lineup thumbnail {index}/25'
             artist = artists[id]
-            page.locator(f'a.open[data-artist="{id}"]').click()
+            card = cards.locator(f'a.open[data-artist="{id}"]')
+            card.scroll_into_view_if_needed()
+            check_portrait(card.locator('.cover img'), artist)
+            phase = f'public artist profile {index}/25'
+            card.click()
             expect(page.locator('#profile')).to_be_visible()
             expect(page.locator('#artistName')).to_have_text(artist['name'])
             bio = artist.get('bio', '').strip()
@@ -185,17 +211,7 @@ def smoke(browser, host, width, height):
             links = page.locator('#details .links a').evaluate_all(
                 'els => Object.fromEntries(els.map(e => [e.textContent, e.href]))')
             require(links == expected, 'Public profile link differs')
-            photo = page.locator('#details .profileArt img')
-            if artist.get('photo'):
-                expect(photo).to_have_count(1)
-                path = urlsplit(artist['photo'])
-                expect(photo).to_have_attribute('src', path.path + '?' + path.query)
-                page.wait_for_function("""() => {
-                    const img = document.querySelector('#details .profileArt img');
-                    return img && img.complete && img.naturalWidth > 0;
-                }""")
-            else:
-                expect(photo).to_have_count(0)
+            check_portrait(page.locator('#details .profileArt img'), artist)
             page.locator('#close').click()
             expect(page.locator('#profile')).to_be_hidden()
 
@@ -229,12 +245,14 @@ def smoke(browser, host, width, height):
         expect(page.locator('#updated')).to_contain_text(f"Release {release['revision']} ")
         require(not errors, errors[0] if errors else '')
         print(f'PASS {host} {width}x{height}: release {release["revision"]}, '
-              f'25 cards and profiles, {len([a for a in artists.values() if a.get("photo")])} portraits, '
+              f'25 cards and profiles, {len([a for a in artists.values() if a.get("photo")])} portraits in both views, '
               'all venue pages and paused refresh')
         return snapshots
     except Exception as exc:
         # Do not echo unexpected feed values or Playwright DOM excerpts.
-        if isinstance(exc, SmokeFailure):
+        if errors:
+            print(f'PENDING {host}: {phase} ({errors[0]})', file=sys.stderr)
+        elif isinstance(exc, SmokeFailure):
             print(f'PENDING {host}: {phase} ({exc})', file=sys.stderr)
         else:
             print(f'PENDING {host}: {phase} ({type(exc).__name__})', file=sys.stderr)
