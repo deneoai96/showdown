@@ -614,9 +614,10 @@ function profileForm(a,artist=false){
  '<section id="portrait" class="stack tight" aria-labelledby="portraitTitle"><h3 id="portraitTitle">Artist spotlight photo</h3>'+
  '<p class="muted">'+(artist?'Upload a photo for your profile and SHOWDOWN spotlight. The organisers review it before publication.':'Allow profile and image use below, then save the draft and review it in Publish. Only a published portrait can appear in spotlight exports.')+'</p>'+
  '<label>Choose a portrait<input type="file" id="file" accept="image/jpeg,image/png,image/webp" aria-describedby="fileHint"></label>'+
- '<small id="fileHint">JPEG, PNG or WebP up to 12 MB. We crop the centre to a square.</small>'+
+ '<small id="fileHint">JPEG, PNG or WebP up to 12 MB. Preview the square crop and adjust framing for a non-square photo before saving.</small>'+
  '<div class="portrait-sample"><img id="portraitSample" alt="Square portrait preview" hidden><span id="portraitNote" role="status" tabindex="-1"></span></div>'+
  '<button type="button" id="portraitRetry" hidden aria-describedby="portraitNote">Retry portrait</button>'+
+ '<button type="button" id="adjustPortrait" hidden>Adjust framing</button>'+
  input(labels.credit,'credit',a.credit,'maxlength="'+fields.credit+'" autocomplete="off"')+btn('clearPhoto','Remove portrait')+'</section>'+
  '<div id="permissionStatus" class="warn" role="status" aria-live="polite"></div>'+
  (artist?check('I approve these details and have permission for SHOWDOWN to use the photo on my profile and in spotlight artwork.','approve',false)+'<p id="artistDraftStatus" class="muted" role="status">Review this card and send it when ready.</p><p id="artistReceiptStatus" role="status" hidden></p><div id="artistReceiptControls" hidden>'+btn('checkArtistReceipt','Check receipt','','','aria-describedby="artistReceiptStatus"')+'</div>'+btn('submitArtist','Send for organiser review','main'):
@@ -643,12 +644,96 @@ function drawPreview(){
  (picture?'<small>'+esc(p.credit)+'</small>':'')+'<p class="tag">'+esc([p.city,p.genres].filter(Boolean).join(' / '))+'</p><p>'+esc(p.bio)+'</p>'+
  (p.listen?'<p class="eyebrow">What to listen for</p><p>'+esc(p.listen)+'</p>':'')+'<div class="buttons mt">'+['instagram','soundcloud','spotify','website'].filter(k=>p[k]).map(k=>'<span class="pill">'+labels[k]+' <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span>').join('')+'</div>';
 }
-async function convert(file){
+async function decodeUploadPortrait(file){
  if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12000000)throw Error('Use a JPEG, PNG or WebP under 12 MB.');
- const bmp=await createImageBitmap(file);const sz=Math.min(bmp.width,bmp.height);
- const c=document.createElement('canvas');c.width=c.height=Math.min(900,sz);c.getContext('2d').drawImage(bmp,(bmp.width-sz)/2,(bmp.height-sz)/2,sz,sz,0,0,c.width,c.height);bmp.close();
- for(const q of [.89,.78,.66,.52,.38]){const s=c.toDataURL('image/jpeg',q).split(',')[1];if(s.length<292000)return s}
+ return createImageBitmap(file);
+}
+function paintSquare(canvas,bmp,focus,limit=900){
+ const sz=Math.min(bmp.width,bmp.height);
+ if(!sz)throw Error('This image has no usable dimensions.');
+ const size=Math.min(limit,sz);
+ if(canvas.width!==size||canvas.height!==size)canvas.width=canvas.height=size;
+ const ctx=canvas.getContext('2d');
+ // Clear transparent sources before each paint, so old framing never shows through.
+ ctx.clearRect(0,0,size,size);
+ ctx.drawImage(bmp,(bmp.width-sz)*focus,(bmp.height-sz)*focus,sz,sz,0,0,size,size);
+}
+function encodePortrait(canvas){
+ for(const q of [.89,.78,.66,.52,.38]){
+  const jpeg=canvas.toDataURL('image/jpeg',q).split(',')[1];
+  if(jpeg&&jpeg.length<292000)return jpeg;
+ }
  throw Error('Choose a less detailed image.');
+}
+async function convert(file,inspect){
+ const bmp=await decodeUploadPortrait(file);
+ try{
+  const c=document.createElement('canvas');paintSquare(c,bmp,.5);
+  const jpeg=encodePortrait(c);inspect?.(bmp.width!==bmp.height);return jpeg;
+ }finally{bmp.close()}
+}
+// The original stays on this editor's File object only. Re-decode for the
+// explicit framing review; release the bitmap on cancel or confirmation.
+async function framePortrait(file,focus,opener,applyCrop){
+ const dialog=document.createElement('dialog');dialog.id='portraitCropDialog';
+ dialog.setAttribute('aria-labelledby','portraitCropTitle');
+ dialog.innerHTML='<div class="stack tight"><h2 id="portraitCropTitle">Adjust portrait framing</h2>'+
+  '<p class="muted">Move the square crop to keep the subject in view. Only the confirmed square is used.</p>'+
+  '<canvas hidden aria-label="Square portrait framing preview" role="img"></canvas>'+
+  '<label hidden id="portraitCropRange"><span></span><input type="range" min="0" max="100" step="1"></label>'+
+  '<p id="portraitCropStatus" role="status">Preparing the original photo…</p>'+
+  '<div class="buttons"><button type="button" class="main" id="usePortraitCrop" disabled>Use this crop</button>'+
+  '<button type="button" id="cancelPortraitCrop">Cancel</button></div></div>';
+ const slider=dialog.querySelector('input'),canvas=dialog.querySelector('canvas');
+ const label=dialog.querySelector('label'),status=dialog.querySelector('[role=status]');
+ const use=dialog.querySelector('#usePortraitCrop'),cancel=dialog.querySelector('#cancelPortraitCrop');
+ let bmp=null,frame=0,disposed=false;
+ function dispose(){
+  if(disposed)return;
+  disposed=true;
+  if(frame)cancelAnimationFrame(frame);
+  frame=0;bmp?.close();bmp=null;
+  dialog.remove();
+  if(opener.isConnected&&!opener.disabled)opener.focus({preventScroll:true});
+ }
+ function fail(ex){
+  use.disabled=true;status.textContent=ex.message||'Could not prepare the original photo. Cancel and choose it again.';
+ }
+ function paint(){
+  frame=0;
+  if(!dialog.open||!bmp)return;
+  try{
+   paintSquare(canvas,bmp,Number(slider.value)/100,320);
+   canvas.hidden=false;use.disabled=false;status.textContent='';
+  }catch(ex){fail(ex)}
+ }
+ dialog.addEventListener('close',dispose,{once:true});
+ cancel.onclick=()=>dialog.close();
+ slider.oninput=()=>{
+  use.disabled=true;
+  if(!frame)frame=requestAnimationFrame(paint);
+ };
+ use.onclick=()=>{
+  if(!dialog.open||!bmp||use.disabled)return;
+  const next=Number(slider.value)/100;
+  try{
+   if(next!==focus){
+    const full=document.createElement('canvas');paintSquare(full,bmp,next);
+    applyCrop(encodePortrait(full),next);
+   }
+   dialog.close();
+  }catch(ex){status.textContent=ex.message||'Could not use this crop. Try a different framing.'}
+ };
+ document.body.append(dialog);
+ try{
+  dialog.showModal();cancel.focus();
+  const decoded=await decodeUploadPortrait(file);
+  if(!dialog.open||!dialog.isConnected){decoded.close();return}
+  bmp=decoded;
+  label.querySelector('span').textContent=bmp.width>bmp.height?'Left to right':'Top to bottom';
+  slider.value=String(Math.round(focus*100));label.hidden=false;paint();
+  slider.focus({preventScroll:true});
+ }catch(ex){if(dialog.open)fail(ex);else dispose()}
 }
 let photoId='',changedImage=false,reading=false;
 // An awaited request may replace this card or the entire saved draft. Keep the
@@ -672,7 +757,19 @@ async function bindProfile(a,provided=''){
  photoId=a.photo||'';picture=provided;changedImage=false;
  const f=$('#profile'),file=$('#file'),status=$('#permissionStatus');
  const permissions=trackPermissions(a,!!review);
- let portrait=photoId,sequence=0;
+ let portrait=photoId,sequence=0,framingSource=null,framing=.5;
+ const adjust=f.querySelector('#adjustPortrait');
+ const resetFraming=()=>{framingSource=null;framing=.5;adjust.hidden=true};
+ adjust.onclick=()=>{
+  if(busy||reading||!framingSource||document.getElementById('portraitCropDialog'))return;
+  const source=framingSource;
+  void framePortrait(source,framing,adjust,(jpeg,next)=>{
+   if(!f.isConnected||framingSource!==source)throw Error('This artist card changed. Choose the photo again.');
+   picture=jpeg;photoId='';changedImage=true;framing=next;
+   // The source and credit are unchanged, but consent for the previous crop is not.
+   portrait=++sequence;f.checkPermissions();drawPreview();
+  });
+ };
  f.onsubmit=e=>e.preventDefault();
  f.checkPermissions=(target)=>{
   const values=Object.fromEntries(new FormData(f));
@@ -704,21 +801,23 @@ async function bindProfile(a,provided=''){
  f.clearPortrait=()=>{
   if(reading)throw Error('Wait for the image to finish.');
   if(a.photo)f.elements.credit.value='';
-  picture='';photoId='';portrait='';changedImage=false;file.value='';
+  picture='';photoId='';portrait='';changedImage=false;file.value='';resetFraming();
   f.checkPermissions();drawPreview();
  };
  f.choosePhoto=async source=>{
   if(!source||reading)return;
-  reading=true;file.disabled=true;
+  reading=true;file.disabled=true;adjust.disabled=true;
   try{
-   const jpeg=await convert(source);
+   let adjustable=false;
+   const jpeg=await convert(source,value=>{adjustable=value});
    if(!f.isConnected)return;
    if(picture||photoId)f.elements.credit.value='';
    picture=jpeg;changedImage=true;photoId='';
+   framingSource=adjustable?source:null;framing=.5;adjust.hidden=!framingSource;
    // A local selection has a distinct identity even before it is uploaded.
    portrait=++sequence;f.checkPermissions();drawPreview();
   }catch(ex){file.value='';if(f.isConnected)err(ex)}
-  finally{reading=false;file.disabled=false}
+  finally{reading=false;file.disabled=false;adjust.disabled=false}
  };
  // A preview is a read only. Keep the editor usable during a slow request;
  // never replace a selected photo or update a card we have since left.

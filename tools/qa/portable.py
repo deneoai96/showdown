@@ -1,6 +1,7 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import os,base64
+import os,base64,io
+from PIL import Image
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
  g=b.new_page(viewport={'width':390,'height':860})
@@ -30,9 +31,23 @@ with sync_playwright() as p:
   # Exercise the actual offline editor and its public-only portrait route.
   g.click('nav [data-val=artists]')
   g.locator('#roster [data-act=edit]').first.click()
-  png=g.evaluate("""() => {const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='#aaa';x.fillRect(0,0,64,64);return c.toDataURL('image/png').split(',')[1]}""")
+  png=g.evaluate("""() => {const c=document.createElement('canvas');c.width=160;c.height=64;const x=c.getContext('2d');x.fillStyle='#101010';x.fillRect(0,0,160,64);x.fillStyle='#ffffff';x.fillRect(0,0,64,64);return c.toDataURL('image/png').split(',')[1]}""")
   g.set_input_files('#file',{'name':'synthetic.png','mimeType':'image/png','buffer':base64.b64decode(png)})
   g.wait_for_selector('#portraitSample:visible')
+  def pixel():
+   src=g.locator('#portraitSample').get_attribute('src')
+   with Image.open(io.BytesIO(base64.b64decode(src.split(',')[1]))) as image:
+    assert image.size==(64,64)
+    return image.getpixel((32,32))[0]
+  assert pixel()<35
+  g.get_by_role('button',name='Adjust framing').click()
+  crop=g.get_by_role('dialog',name='Adjust portrait framing')
+  slider=crop.get_by_role('slider')
+  slider.focus();g.keyboard.press('Home')
+  crop.get_by_role('button',name='Use this crop').click()
+  crop.wait_for(state='detached')
+  assert pixel()>200
+  print('PASS offline standalone portrait framing',flush=True)
   g.fill('[name=credit]','Synthetic rehearsal image')
   g.check('[name=profileOK]');g.check('[name=photoOK]')
   g.click('[data-act=apply]');g.click('[data-act=save]');g.wait_for_selector('[data-act=refresh]')
@@ -102,5 +117,5 @@ with sync_playwright() as p:
   assert not errors,errors
   print('Passed offline release, selected historical and backup restoration, guest details, artwork and repeated venue previews.',errors)
  except Exception as e:
-  print(str(e),errors,g.locator('body').inner_text()[:500]);raise
+  print(str(e),errors,g.locator('body').inner_text()[:1000]);raise
  finally:b.close()
