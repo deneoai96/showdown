@@ -170,3 +170,38 @@ export async function verifyPublicPortraits(pub,read=fetch,{active=()=>true,prog
  const issues=rows.filter(r=>r.status!=='verified').map(({id,name,status})=>({id,name,status}));
  return {total:rows.length,verified:rows.length-issues.length,issues,ok:issues.length===0};
 }
+
+
+// Session-scoped receipt metadata only. Never persist the candidate, approvals,
+// private draft, artist IDs, owner aliases, authentication or other content.
+function receiptKey(actor){
+ if(!['Dene','Joel'].includes(actor))throw Error('Unknown publication owner.');
+ return 'showdown.backstage.publication.v1.'+actor;
+}
+const receiptNumber=n=>Number.isSafeInteger(n)&&n>=0;
+export function readPublicationReceipt(storage,actor){
+ const raw=storage.getItem(receiptKey(actor));
+ if(raw===null)return null;
+ try{
+  const value=raw.length<=120?JSON.parse(raw):null;
+  if(value&&Object.keys(value).length===2&&receiptNumber(value.version)&&receiptNumber(value.before))
+   return {actor,version:value.version,before:value.before,expected:null};
+ }catch{}
+ // A malformed marker is still a reason to check the current saved release.
+ // Do not use its data or pretend its original review can be reconstructed.
+ return {actor,version:null,before:null,expected:null};
+}
+export function beginPublicationReceipt(storage,actor,version,before){
+ if(!receiptNumber(version)||!receiptNumber(before))throw Error('Invalid publication receipt.');
+ const existing=readPublicationReceipt(storage,actor);
+ if(existing)return existing;
+ const key=receiptKey(actor),raw=JSON.stringify({version,before});
+ storage.setItem(key,raw);
+ if(storage.getItem(key)!==raw)throw Error('Publication receipt was not retained.');
+ return null;
+}
+export function clearPublicationReceipt(storage,actor){
+ const key=receiptKey(actor);
+ storage.removeItem(key);
+ if(storage.getItem(key)!==null)throw Error('Publication receipt could not be cleared.');
+}

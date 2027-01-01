@@ -1,6 +1,6 @@
 import {planRestore,planProfileRestore,restoreReviewBlocks} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits} from './release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt} from './release-review.js';
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan,backupDraftPlan} from './recovery.js';
@@ -242,11 +242,15 @@ function update(x){
 }
 async function load(allowOwnerChange=false,checkStartup=false,expectedActor=''){
  const next=await api('load',expectedActor?{expectedOwner:expectedActor}:{},allowOwnerChange);
- if(checkStartup||pendingPublication)checkOwnerSnapshot(next);
+ if(checkStartup||pendingPublication||!state||state.actor!==next.actor)checkOwnerSnapshot(next);
  if(expectedActor&&next.actor!==expectedActor){
   const e=Error('Owner changed.');e.code='OWNER_CHANGED';throw e;
  }
- update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
+ update(next);
+ // Only inspect the confirmed owner's marker after the saved workspace loads.
+ // Gate/sign-out deliberately do not delete another unresolved receipt.
+ if(!pendingPublication)try{pendingPublication=readPublicationReceipt(window.sessionStorage,state.actor)}catch{}
+ stage=state.published.stage==='hidden'?'lineup':state.published.stage;groups=[...(state.published.releasedRounds||allGroups)];render();
 }
 // A partial response is not an empty workspace or an invitation to sign in.
 // Validate without normalising or changing the actual returned saved draft.
@@ -392,6 +396,8 @@ function render(){
  '<main><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
  const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live,{artwork,openPhoto,photoStatus})};
  f[page]();
+ if(page==='home'&&pendingPublication)$('.hero')?.insertAdjacentHTML('afterend',
+  '<section id="publicationRecoveryHome" class="card stack tight" aria-label="Publication needs checking"><p class="warn" role="status">A publication receipt needs checking in this tab. Verify the saved release and public feeds before another publication.</p>'+btn('go','Open publisher to check','main','publish')+'</section>');
  if(matchMedia('(max-width:840px)').matches){const nav=$('nav'),b=$('nav button.selected');nav.scrollLeft=Math.max(0,b.offsetLeft-60)}
 }
 const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
@@ -1273,7 +1279,7 @@ function publish(){
  '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
  '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
  '<button id="verifyFeeds" type="button">Check public release</button></div>'+
- (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn">A publication response was interrupted. Check the saved release and public feeds before another publication.</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
+ (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn">A publication receipt needs checking in this tab. Check the saved release and public feeds before another publication.</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
  '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
  (live.stage==='hidden'?'':'<section class="tile stack tight"><h3>Artist profile updates</h3><p class="muted">Release selected approved artist cards without changing the public schedule, announcement, names or other artists.</p>'+btn('selectProfiles','Review selected profile updates','main')+'</section>')+
  input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
@@ -1335,8 +1341,14 @@ function publicationRecovery(){
   btn('checkPublication','Check saved release and feeds','main')+btn('close','Check later'));
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
 }
+function forgetPublicationReceipt(){
+ try{clearPublicationReceipt(window.sessionStorage,pendingPublication.actor);pendingPublication=null;return true}
+ catch{return false}
+}
 function finishPublished(next,saved,message=''){
- pendingPublication=null;update(next);
+ if(pendingPublication&&!forgetPublicationReceipt())
+  message+=(message?' ':'')+'The browser could not clear the receipt. Check publication before another release.';
+ update(next);
  stage=state.published.stage==='hidden'?'lineup':state.published.stage;
  groups=[...(state.published.releasedRounds||allGroups)];
  pop.close();render();
@@ -1356,7 +1368,7 @@ async function checkPublication(){
   const next=await api('load');
   if(!active())return;
   saveSnapshot(next,base);
-  if(next.actor!==pending.actor||next.version<pending.version||next.published.revision<pending.before)
+  if(next.actor!==pending.actor||(pending.version!==null&&next.version<pending.version)||(pending.before!==null&&next.published.revision<pending.before))
    throw Error('Unexpected saved release.');
   status.textContent='Checking public guest and poster feeds…';
   const feeds=await verifyPublicFeeds(next.published);
@@ -1373,11 +1385,12 @@ async function checkPublication(){
    status.textContent='The saved workspace changed during verification. Check again.';
    return;
   }
-  const message=samePublication(latest.published,pending.expected)?
+  const message=pending.expected&&samePublication(latest.published,pending.expected)?
    'The current publication matches the reviewed release.':
    latest.published.revision===pending.before?
     'No new public release was visible at the time of this check. Review again before publishing.':
-    'The current publication differs from the reviewed release. Review current information before publishing.';
+    pending.expected?'The current publication differs from the reviewed release. Review current information before publishing.':
+     'The saved release and feeds agree. This tab cannot confirm that it matches the previously reviewed release. Review current information before publishing.';
   finishPublished(latest,false,message);
  }catch(ex){
   if(!active())return;
@@ -1388,6 +1401,14 @@ async function checkPublication(){
 async function published(action,data,next){
  if(pendingPublication){publicationRecovery();return}
  const base=state;
+ // Write the smallest possible marker before dispatch. A reload can happen
+ // before fetch even returns; neither a catch handler nor an unload hook is
+ // sufficient. If the browser cannot retain it, do not send a publication.
+ let existing;
+ try{existing=beginPublicationReceipt(window.sessionStorage,base.actor,base.version,base.published.revision)}
+ catch{throw Error('This browser cannot keep a publication receipt. No publication was sent. Allow session storage and review again.')}
+ if(existing){pendingPublication=existing;publicationRecovery();return}
+ pendingPublication={actor:base.actor,version:base.version,before:base.published.revision,expected:next};
  publicationSending=true;
  let result;
  try{
@@ -1398,8 +1419,9 @@ async function published(action,data,next){
  }catch(ex){
   // Explicit application/client rejections retain the original conflict,
   // permission and session handling; a server/transport failure may commit.
-  if(ex.code==='OWNER_CHANGED'||(ex.structured&&ex.status>=400&&ex.status<500))throw ex;
-  pendingPublication={actor:base.actor,version:base.version,before:base.published.revision,expected:next};
+  if(ex.code==='OWNER_CHANGED'||(ex.structured&&ex.status>=400&&ex.status<500)){
+   forgetPublicationReceipt();throw ex;
+  }
   publicationRecovery();return;
  }finally{publicationSending=false}
  finishPublished(result,true);
