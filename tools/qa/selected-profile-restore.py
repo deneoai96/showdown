@@ -51,6 +51,7 @@ def verify(browser, site):
         }""", color)
         return call(joel, 'upload', jpeg=jpeg)['id']
     old, new = photo('#444'), photo('#bbb')
+    wrong_jpeg = call(joel, 'photo', id=new)['jpeg']
     a.update(city='Earlier city', bio='Earlier bio', photo=old, credit='Earlier credit',
              nameOK=True, profileOK=True, photoOK=True)
     version = call(joel, 'save', version=initial['version'], draft=draft)['version']
@@ -132,6 +133,34 @@ def verify(browser, site):
     expect(dene.locator('#modalmsg')).to_contain_text('historical portrait is unavailable')
     assert not writes and not dene.locator('[data-act=save]').count()
     dene.unroute(site + '/api/backstage', missing)
+    act(dene, 'close')
+    picker()
+
+    # A cached historical preview cannot substitute for a fresh exact read.
+    old_jpeg = call(joel, 'photo', id=old)['jpeg']
+    expect(dene.locator('#pop img[data-picture="'+old+'"]').first).to_have_attribute('src','data:image/jpeg;base64,'+old_jpeg)
+    def wrong(route):
+        data = route.request.post_data_json
+        if data['action'] == 'photo' and data.get('id') == old:
+            route.fulfill(json={'jpeg': wrong_jpeg})
+        else:
+            route.continue_()
+    for action in ('confirmProfileRestore','confirmRestore'):
+        if action == 'confirmRestore':
+            act(dene, 'close')
+            act(dene, 'past', revision)
+            act(dene, 'restore')
+        dene.route(site + '/api/backstage', wrong)
+        act(dene, action)
+        try:
+            expect(dene.locator('#modalmsg')).to_contain_text('historical portrait is unavailable')
+        except AssertionError:
+            print('WRONG HISTORICAL PORTRAIT ACCEPTED',action,flush=True)
+            raise
+        assert not writes and not dene.locator('[data-act=save]').count()
+        assert call(joel, 'load')['draft'] == saved['draft']
+        dene.unroute(site + '/api/backstage', wrong)
+        print('PASS fresh historical read rejects valid wrong image',action,flush=True)
     act(dene, 'close')
     picker()
 

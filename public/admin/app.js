@@ -57,12 +57,20 @@ function drainPortraitReads(){
   void runPortraitRead(job);
  }
 }
+const jpegHash=async jpeg=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(jpeg))),v=>v.toString(16).padStart(2,'0')).join('');
+// IDs name the exact base64 JPEG stored by Backstage, not merely a
+// decodable image. Verify before showing, caching or restoring any read.
+async function verifyPortrait(id,jpeg){
+ if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg))throw Error('Invalid portrait preview.');
+ if(await jpegHash(jpeg)!==id)throw Error('Portrait preview could not be verified.');
+ const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;await image.decode();
+}
 async function runPortraitRead(job){
  const timeout=setTimeout(()=>job.controller.abort(),18000);
  try{
   const jpeg=(await api('photo',{id:job.id},false,job.controller.signal))?.jpeg;
-  if(typeof jpeg!=='string'||jpeg.length>300400||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(jpeg))throw Error('Invalid portrait preview.');
-  const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;await image.decode();
+  if(!portraitWanted(job))throw Error('Portrait read cancelled.');
+  await verifyPortrait(job.id,jpeg);
   if(!portraitWanted(job))throw Error('Portrait read cancelled.');
   rememberPortrait(job.id,jpeg);job.resolve(jpeg);
  }catch(ex){
@@ -1749,7 +1757,7 @@ async function restorePreflight(target,form,photos,artists,guard){
  try{
   for(let i=0;i<ids.length;i+=4){
    await Promise.all(ids.slice(i,i+4).map(async id=>{
-    try{const {jpeg}=await api('photo',{id});if(typeof jpeg!=='string'||!jpeg)throw Error('Unavailable');}
+    try{const {jpeg}=await api('photo',{id});await verifyPortrait(id,jpeg);}
     catch(ex){if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;throw Error('A selected historical portrait is unavailable. Keep the current portrait or select other fields.');}
    }));
    if(!active())return false;
@@ -2108,7 +2116,6 @@ function replacementSkip(a,invites,published,saved){
  if(JSON.stringify(a)!==JSON.stringify(saved))return 'Has unsaved artist edits';
  return '';
 }
-const jpegHash=async jpeg=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(jpeg))),v=>v.toString(16).padStart(2,'0')).join('');
 async function replacementBefore(id,active){
  const jpeg=await readPortrait(id,active);
  // Replacement requires an exact content-addressed before-image, including

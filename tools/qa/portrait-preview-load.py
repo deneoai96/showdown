@@ -2,6 +2,7 @@
 import base64
 import copy
 import io
+import hashlib
 import json
 import os
 from collections import Counter
@@ -23,9 +24,12 @@ def jpeg(colour):
 
 def exercise(browser, width, actor, touch):
     other = 'Joel' if actor == 'Dene' else 'Dene'
+    images = [jpeg((i*9, 100, 180)) for i in range(25)]
+    # Exact hash of bytes that are not a decodable JPEG: format alone is not enough.
+    images[8] = '/9j/AAAA'
     artists = [dict(id=f'fixture-{i}', name=f'Synthetic {i:02}', city='Fixture city',
                     genres='Fixture genre', owner=actor, nameOK=True, profileOK=True,
-                    photoOK=True, photo=f'{i+1:064x}', notes='', credit='', bio='',
+                    photoOK=True, photo=hashlib.sha256(images[i].encode()).hexdigest(), notes='', credit='', bio='',
                     listen='', instagram='', soundcloud='', spotify='', website='',
                     round=None, start=None, end=None, locked=False)
                for i in range(25)]
@@ -40,7 +44,7 @@ def exercise(browser, width, actor, touch):
                    invites=[], history=[])
     original = copy.deepcopy(fixture)
     current = actor
-    red, blue = jpeg('red'), jpeg('blue')
+    wrong = jpeg('red')
     held, reads, actions, errors = {}, [], [], []
     context = browser.new_context(viewport=dict(width=width, height=820), has_touch=touch,
                                   is_mobile=touch, reduced_motion='reduce', service_workers='block')
@@ -81,12 +85,12 @@ def exercise(browser, width, actor, touch):
     def key(i, owner=None):
         return owner or actor, artists[i]['photo']
 
-    def finish(i, result=red, *, owner=None, fail=False):
+    def finish(i, result=None, *, owner=None, fail=False):
         route = held[key(i, owner)].pop(0)
         if fail:
             route.fulfill(status=503, json={'error': 'Synthetic temporary failure'})
         else:
-            route.fulfill(json={'jpeg': result})
+            route.fulfill(json={'jpeg': images[i] if result is None else result})
 
     def wait_count(n):
         for _ in range(60):
@@ -149,9 +153,15 @@ def exercise(browser, width, actor, touch):
         finish(0)
         finish(1, fail=True)
         finish(2, '/9j/AAAA')
-        finish(3)
-        decoded(picture(0), red)
-        decoded(picture(3), red)
+        finish(3, wrong)
+        decoded(picture(0), images[0])
+        retry3 = card(3).get_by_role('button', name='Retry Approved portrait')
+        try:
+            expect(retry3).to_be_visible()
+        except AssertionError:
+            print('WRONG PUBLISH PREVIEW',width,actor,picture(3).get_attribute('src') == 'data:image/jpeg;base64,'+wrong,flush=True)
+            raise
+        assert picture(3).get_attribute('src') is None
         page.wait_for_timeout(350)
         assert len(reads) == 4, 'Closed queued portraits must not be fetched'
         retry1 = card(1).get_by_role('button', name='Retry Approved portrait')
@@ -167,38 +177,49 @@ def exercise(browser, width, actor, touch):
         retry1.press('Enter')
         wait_count(5)
         finish(1)
-        decoded(picture(1), red)
+        decoded(picture(1), images[1])
         expect(retry1).not_to_be_visible()
         expect(picture(1)).to_be_focused()
         retry2.click()
         wait_count(6)
         finish(2)
-        decoded(picture(2), red)
+        decoded(picture(2), images[2])
+        # A wrong image must not poison the cache shared with the artist editor.
+        go('artists')
+        page.locator('#roster [data-val='+artists[3]['id']+']').click()
+        wait_count(7)
+        finish(3)
+        decoded(page.locator('#portraitSample'), images[3])
+        page.locator('[data-act=back]').click()
+        go('publish')
+        open_card(3)
+        decoded(picture(3), images[3])
+        open_card(0)
         close_card(0)
         open_card(0)
-        decoded(picture(0), red)
-        assert len(reads) == 6
+        decoded(picture(0), images[0])
+        assert len(reads) == 7
 
         # Navigate while a read is pending; opening the same card in the editor
         # joins that read and displays only the currently selected portrait.
         open_card(6)
-        wait_count(7)
+        wait_count(8)
         go('artists')
         page.locator(f'#roster [data-val="{artists[6]["id"]}"]').click()
         expect(page.locator('#portraitNote')).to_contain_text('Loading portrait')
-        assert len(reads) == 7
+        assert len(reads) == 8
         finish(6)
-        decoded(page.locator('#portraitSample'), red)
+        decoded(page.locator('#portraitSample'), images[6])
         page.locator('[data-act=back]').click()
         go('publish')
         open_card(0)
-        decoded(picture(0), red)
-        assert len(reads) == 7
+        decoded(picture(0), images[0])
+        assert len(reads) == 8
 
         # Reconcile an owner change explicitly through the standard load flow.
         # One cached portrait and one pending read both belong to the old owner.
         open_card(7)
-        wait_count(8)
+        wait_count(9)
         current = other
         page.locator('[data-act=discard]').click()
         expect(page.locator('#dlgtitle')).to_have_text('Your owner session changed')
@@ -213,15 +234,20 @@ def exercise(browser, width, actor, touch):
             pass
         open_card(7)
         open_card(0)
-        wait_count(10)
+        wait_count(11)
         assert reads[-2:] == [key(7, other), key(0, other)], reads
-        finish(7, blue, owner=other)
-        finish(0, blue, owner=other)
-        decoded(picture(7), blue)
-        decoded(picture(0), blue)
+        finish(7, owner=other)
+        finish(0, owner=other)
+        decoded(picture(7), images[7])
+        decoded(picture(0), images[0])
+        open_card(8)
+        wait_count(12)
+        finish(8, owner=other)
+        expect(card(8).get_by_role('button', name='Retry Approved portrait')).to_be_visible()
+        assert picture(8).get_attribute('src') is None
         assert fixture == original and set(actions) == {'load', 'photo'} and not errors, (actions, errors)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
-        print(f'PASS {width} {actor}: 0 collapsed reads, max four concurrent, no edit amplification, retries, coalesced editor read, owner isolation; 10 explicit reads')
+        print(f'PASS {width} {actor}: 0 collapsed reads, max four concurrent, no edit amplification, retries, coalesced editor read, owner isolation; 12 explicit reads; wrong valid image and exact-hash undecodable JPEG rejected without cache poisoning')
     finally:
         context.close()
 
