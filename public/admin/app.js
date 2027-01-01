@@ -307,7 +307,7 @@ function checkWorkspaceRead(next,base,expectedActor=''){
 function checkReviewWorkspace(next,base,conflict){
  try{checkWorkspaceRead(next,base)}catch(ex){
   if(ex.code==='OWNER_CHANGED')throw ex;
-  conflict();
+  conflict(true);
  }
  if(next.version!==base.version)conflict();
 }
@@ -1586,7 +1586,7 @@ function reviewProfileRestore(){
 // eligibility. Neither read changes the saved draft. A closed review never applies.
 async function restorePreflight(target,form,photos,artists,guard){
  const active=()=>form.isConnected&&pop.open&&restoreTarget===target;
- const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Close, refresh and review this revision again.')};
+ const conflict=(unconfirmed=false)=>{throw Error('The saved draft or artist reviews changed'+(unconfirmed?', or could not be confirmed.':'.')+' Close, refresh and review this revision again.')};
  const ids=[...new Set(photos.filter(Boolean))];
  form.inert=true;
  $('#modalmsg').textContent='Checking historical portraits, the saved draft and artist reviews…';
@@ -1829,7 +1829,7 @@ async function applyProfileImport(){
   try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
   if(!pop.open||!form.isConnected||review!==bulkReview)return;
   guard();
-  const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved version, then preview again.')};
+  const conflict=(unconfirmed=false)=>{throw Error('The saved draft or artist reviews changed'+(unconfirmed?', or could not be confirmed.':'.')+' Keep your edits, refresh or compare the saved version, then preview again.')};
   checkReviewWorkspace(latest,review.base,conflict);
   // The saved revision is the primary guard. Also recheck eligibility so a
   // newly opened artist review or published field cannot be raced by a stale preview.
@@ -1924,7 +1924,7 @@ async function applyBulk(){
   try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
   if(!pop.open||!form.isConnected||review!==bulkReview)return;
   guard();
-  const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved version, then preview the spreadsheet again.')};
+  const conflict=(unconfirmed=false)=>{throw Error('The saved draft or artist reviews changed'+(unconfirmed?', or could not be confirmed.':'.')+' Keep your edits, refresh or compare the saved version, then preview the spreadsheet again.')};
   checkReviewWorkspace(latest,review.base,conflict);
   for(const row of next.changes){
    const fresh=bulkRowReview(row,latest.invites,latest.published);
@@ -2052,7 +2052,7 @@ async function applyPortraitBatch(){
  try{
   const latest=await api('load');
   if(!active())return;
-  const conflict=()=>{throw Error('Another owner changed the saved draft or release, or the saved workspace could not be confirmed. Keep your edits, refresh or compare the saved version, then preview again.')};
+  const conflict=(unconfirmed=false)=>{throw Error('Another owner changed the saved draft or release'+(unconfirmed?', or the saved workspace could not be confirmed.':'.')+' Keep your edits, refresh or compare the saved version, then preview again.')};
   checkReviewWorkspace(latest,base,conflict);
   // From here an upload can commit. Keep the dialog open until the receipt
   // reports which files were added. Only the preceding read can be cancelled.
@@ -2170,7 +2170,7 @@ async function applyBackup(){
  guard();
  const choices=backupChoices(form),next=review.plan.apply(choices);
  const active=()=>pop.open&&form.isConnected&&review===backupRecovery;
- const conflict=()=>{throw Error('The saved draft, public details or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved draft, then review the backup again.')};
+ const conflict=(unconfirmed=false)=>{throw Error('The saved draft, public details or artist reviews changed'+(unconfirmed?', or could not be confirmed.':'.')+' Keep your edits, refresh or compare the saved draft, then review the backup again.')};
  form.inert=true;
  $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
  try{
