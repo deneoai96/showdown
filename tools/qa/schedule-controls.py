@@ -20,7 +20,7 @@ def exercise(browser, width, height, owner, touch, scenario='controls'):
             for i in range(25)]
     # One separate overlapping row keeps the diagnostics open during editing.
     acts[2].update(start=42, end=57)
-    if scenario == 'targets':
+    if scenario in ('targets','publisher'):
         acts[3].update(round=None, end=None, nameOK=False)
         acts[23].update(start=520, end=539)
         acts[24].update(start=540, end=540, locked=True)
@@ -83,6 +83,90 @@ def exercise(browser, width, height, owner, touch, scenario='controls'):
     try:
         context.route('**/*', intercept)
         page.goto(BASE)
+        if scenario == 'publisher':
+            def choose(text,label):
+                issue=page.locator('#releaseCheck li').filter(has_text=text)
+                button=issue.get_by_role('button',name=label,exact=True)
+                if touch:
+                    button.tap()
+                else:
+                    button.focus()
+                    page.keyboard.press('Enter')
+            def go_publish():
+                act('go','publish')
+                expect(page.locator('#releaseList')).to_be_hidden()
+                assert page.locator('[data-act=confirmRelease]').count()==0
+            act('go','publish')
+            act('stage','rounds')
+            for n in (1,3,4,5):
+                page.locator(f'[data-reveal="{n}"]').uncheck()
+            expect(page.locator('#releaseCheck')).not_to_contain_text('Round 1 has')
+            choose('Confirm display name','Review name: Synthetic 03')
+            expect(page.locator('#reviewArtistTitle')).to_be_focused()
+            expect(page.locator('[name=nameOK]')).not_to_be_checked()
+            go_publish()
+            expect(page.locator('[data-reveal]:checked')).to_have_count(1)
+            expect(page.locator('[data-reveal="2"]')).to_be_checked()
+            act('stage','times')
+            expect(page.locator('#releaseCheck')).to_contain_text('Round 1 has')
+            choose('Round 1 has','Edit groups')
+            expect(page.get_by_role('heading',name='Round builder')).to_be_focused()
+            go_publish()
+            expect(page.locator('[data-act=stage][data-val=times]')).to_have_class('selected')
+            choose('Synthetic 01','End: Synthetic 01')
+            expect(time(1,'end')).to_be_focused()
+            time(1,'end').fill('17:45')
+            page.locator('[name=length]').fill('0')
+            go_publish()
+            choose('Set length','Timing: Set length')
+            expect(page.locator('[name=length]')).to_be_focused()
+            page.locator('[name=length]').fill('15')
+            go_publish()
+            choose('Synthetic 24 needs a valid set','Locked slot: Synthetic 24')
+            expect(lock(24)).to_be_focused()
+            expect(lock(24)).to_be_checked()
+            expect(time(24,'end')).to_be_disabled()
+            go_publish()
+            choose('Synthetic 03 needs a valid set','Assign group: Synthetic 03')
+            expect(page.locator('[data-dj=fixture-3]')).to_be_focused()
+            go_publish()
+            choose('Final checks and awards','Timing: Awards')
+            expect(page.locator('[name=awards]')).to_be_focused()
+            expect(time(1,'end')).to_have_value('17:45')
+            go_publish()
+            act('stage','rounds')
+            expect(page.locator('[data-reveal="2"]')).to_be_checked()
+            expect(page.locator('[data-reveal]:checked')).to_have_count(1)
+            # Correct a name explicitly; a partial rounds preview is permitted
+            # without completing other groups or showing any private times.
+            choose('Confirm display name','Review name: Synthetic 03')
+            page.locator('[name=nameOK]').check()
+            act('go','publish')
+            expect(page.locator('#releaseList')).to_be_visible()
+            expect(page.locator('#releaseList details')).to_have_count(25)
+            expect(page.locator('#releaseList summary').filter(has_text='Round 2')).to_have_count(5)
+            expect(page.locator('#releaseList summary').filter(has_text='Round 1')).to_have_count(0)
+            expect(page.locator('#releaseList summary').filter(has_text='Times hidden')).to_have_count(25)
+            expect(page.locator('#releaseCheck [data-act=save]')).to_be_visible()
+            assert page.locator('[data-act=confirmRelease]').count()==0
+            # A raw out-of-venue value is rejected by sanitise even in a
+            # rounds-only release; lead back to the private time control.
+            act('go','times')
+            time(20,'end').fill('02:01')
+            go_publish()
+            choose('Synthetic 20 needs a valid set','End: Synthetic 20')
+            expect(time(20,'end')).to_be_focused()
+            time(20,'end').fill('00:03')
+            act('go','publish')
+            expect(page.locator('#releaseList')).to_be_visible()
+            expect(page.locator('[data-reveal="2"]')).to_be_checked()
+            act('stage','times')
+            expect(page.locator('#releaseList')).to_be_hidden()
+            assert page.locator('[data-act=confirmRelease]').count()==0
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+            assert state == original and requests == ['load'] and not writes and not errors
+            print(f'PASS {width}x{height} {owner}: publisher corrections, selected groups, locked endpoint, budget, partial preview, local draft retained; no writes')
+            return
         act('go', 'times')
         if scenario == 'targets':
             checks=page.locator('#scheduleErrors')
@@ -302,7 +386,7 @@ with sync_playwright() as pw:
         ]:
             exercise(browser, width, height, owner, touch)
         for width,height,owner,touch in [(390,844,'Joel',True),(1440,820,'Dene',False)]:
-            for scenario in ['targets','stress']:
+            for scenario in ['targets','stress','publisher']:
                 exercise(browser,width,height,owner,touch,scenario)
     finally:
         browser.close()
