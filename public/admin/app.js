@@ -180,10 +180,10 @@ async function continueVerifiedSession(actor){
  for(const b of recovery.querySelectorAll('button'))b.disabled=true;
  $('#verifyRecoveryStatus').textContent='Opening the confirmed owner workspace.';
  try{
-  const next=await api('load',{expectedOwner:actor});
-  checkWorkspaceRead(next,null,actor);
-  page='home';update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;
-  groups=[...(state.published.releasedRounds||allGroups)];render();
+  // Use the same owner-bound entry path as ordinary sign-in and refresh.
+  // An interrupted OTP acknowledgement can follow a reload with a pending
+  // publication receipt; restore it before exposing any review controls.
+  page='home';await load(false,actor);
   const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
  }catch(e){
   state=null;d=null;resetPortraitReads();
