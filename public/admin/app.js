@@ -451,7 +451,7 @@ function render(){
  const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live,{artwork,openPhoto,photoStatus})};
  f[page]();
  if(page==='home'&&pendingPublication)$('.hero')?.insertAdjacentHTML('afterend',
-  '<section id="publicationRecoveryHome" class="card stack tight" aria-label="Publication needs checking"><p class="warn" role="status">A publication receipt needs checking in this tab. Verify the saved release and public feeds before another publication.</p>'+btn('go','Open publisher to check','main','publish')+'</section>');
+  '<section id="publicationRecoveryHome" class="card stack tight" aria-label="Publication needs checking"><p class="warn" role="status">'+esc(publicationPendingMessage())+'</p>'+btn('go','Open publisher to check','main','publish')+'</section>');
  if(matchMedia('(max-width:840px)').matches){const nav=$('nav'),b=$('nav button.selected');nav.scrollLeft=Math.max(0,b.offsetLeft-60)}
 }
 const inviteFor=a=>state.invites.find(x=>x.artist===a.id);
@@ -1325,6 +1325,11 @@ async function checkFeeds(saved=false,recoveryMessage=''){
  }finally{if(active())button.disabled=false}
 }
 const publicationStorageError='This browser cannot keep a publication receipt. No publication was sent. Allow session storage and review again.';
+function publicationPendingMessage(){
+ return pendingPublication?.cleanupBlocked?
+  'The browser could not clear the receipt. Allow session storage, then check the saved release and public feeds before another publication.':
+  'A publication receipt needs checking in this tab. Check the saved release and public feeds before another publication.';
+}
 function checkPublicationStorage(){
  if(pendingPublication){publicationStorageBlocked=false;return}
  try{
@@ -1356,7 +1361,7 @@ function publish(){
  '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
  '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
  '<button id="verifyFeeds" type="button">Check public release</button></div>'+
- (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn">A publication receipt needs checking in this tab. Check the saved release and public feeds before another publication.</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
+ (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn" role="status">'+esc(publicationPendingMessage())+'</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
  '<section id="publicationStorageStatus" class="tile stack tight"'+(publicationStorageBlocked?'':' hidden')+'><p id="publicationStorageMessage" class="warn" role="status">Publishing is paused. This browser cannot keep a publication receipt. Private draft editing and public checks still work. Allow session storage, then check again.</p>'+btn('retryPublicationStorage','Check browser storage','main')+'</section>'+
  '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
  (live.stage==='hidden'?'':'<section class="tile stack tight"><h3>Artist profile updates</h3><p class="muted">Release selected approved artist cards without changing the public schedule, announcement, names or other artists.</p>'+btn('selectProfiles','Review selected profile updates','main')+'</section>')+
@@ -1414,21 +1419,24 @@ function publicationRecovery(){
  releaseApproval=null;profileSelection=null;
  if(page==='publish'&&!$('#pendingPublication'))publish();
  modal('Check publication',
-  '<p id="releaseRecoveryStatus" role="status">The publication could not be confirmed. Check the saved release and both public feeds before reviewing another publication.</p>'+
+  '<p id="releaseRecoveryStatus" role="status">'+esc(pendingPublication.cleanupBlocked?publicationPendingMessage():'The publication could not be confirmed. Check the saved release and both public feeds before reviewing another publication.')+'</p>'+
   '<p class="muted">This check will not publish, withdraw or save any changes.</p>'+
-  btn('checkPublication','Check saved release and feeds','main')+btn('close','Check later'));
+  btn('checkPublication',pendingPublication.cleanupBlocked?'Check again and clear receipt':'Check saved release and feeds','main')+btn('close','Check later'));
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();
 }
 function forgetPublicationReceipt(){
  try{clearPublicationReceipt(window.sessionStorage,pendingPublication.actor);pendingPublication=null;return true}
- catch{return false}
+ catch{pendingPublication.cleanupBlocked=true;return false}
+}
+function adoptPublishedWorkspace(next){
+ update(next);
+ stage=state.published.stage==='hidden'?'lineup':state.published.stage;
+ groups=[...(state.published.releasedRounds||allGroups)];
 }
 function finishPublished(next,saved,message=''){
  if(pendingPublication&&!forgetPublicationReceipt())
   message+=(message?' ':'')+'The browser could not clear the receipt. Check publication before another release.';
- update(next);
- stage=state.published.stage==='hidden'?'lineup':state.published.stage;
- groups=[...(state.published.releasedRounds||allGroups)];
+ adoptPublishedWorkspace(next);
  pop.close();render();
  // Verification is read-only. A slow feed must not lock the editor.
  const result=$('#feedResult');result.scrollIntoView({block:'nearest'});
@@ -1469,6 +1477,16 @@ async function checkPublication(){
     'No new public release was visible at the time of this check. Review again before publishing.':
     pending.expected?'The current publication differs from the reviewed release. Review current information before publishing.':
      'The saved release and feeds agree. This tab cannot confirm that it matches the previously reviewed release. Review current information before publishing.';
+  // A verified saved release is not an uncertain publication merely
+  // because this browser cannot remove its local receipt. Keep the retry
+  // in this dialog, retain the marker, and adopt the latest saved workspace.
+  if(!forgetPublicationReceipt()){
+   adoptPublishedWorkspace(latest);
+   render();
+   status.textContent='Saved revision '+latest.published.revision+' and public feeds agree. '+message+' The browser could not clear the receipt. Allow session storage, then check again before another publication.';
+   $('[data-act=checkPublication]').textContent='Check again and clear receipt';
+   return;
+  }
   finishPublished(latest,false,message);
  }catch(ex){
   if(!active())return;
