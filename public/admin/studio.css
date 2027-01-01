@@ -29,13 +29,15 @@
 @media(max-width:900px){
  .studio .art-grid{grid-template-columns:minmax(0,1fr)}
  .studio .art-preview{grid-row:1}
- .studio canvas{max-width:205px}
+ .studio canvas{max-width:min(205px,30svh)}
  .studio canvas[height="1080"]{max-width:340px}
 }
 
 .studio .art-photos{display:grid;gap:12px;border-block:1px solid var(--rule);padding-block:16px;min-width:0}
 .studio .art-photos select:disabled{color:#d0d0d0;opacity:1;-webkit-text-fill-color:currentColor}
-.studio .art-photos input[type=range]{padding:0;cursor:ew-resize;min-height:32px;accent-color:#fff}
+.studio .art-crop{width:100%;max-width:420px;text-align:left}
+.studio .art-crop input[type=range]{padding:0;cursor:ew-resize;min-height:44px;accent-color:#fff}
+.studio .art-preview>button{min-height:44px}
 .studio .art-photos .art-actions button{border-color:#898989;background:transparent}
 .studio .art-photos .art-actions button:hover{background:#fff;color:#000}
 .studio .art-formats button[aria-pressed=true]{background:#fff;color:#000}
