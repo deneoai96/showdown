@@ -286,6 +286,8 @@ export function studio(container, published, controls) {
     position.min = '0';
     position.max = '100';
     const crop = input('Story crop · left to right', position);
+    crop.className = 'art-crop';
+    crop.hidden = true;
     const file = el('input','');
     file.type = 'file';
     file.accept = 'image/jpeg,image/png,image/webp';
@@ -305,7 +307,7 @@ export function studio(container, published, controls) {
     });
     invite.id = 'artInvite';
     photoActions.append(upload, invite);
-    photos.append(input('Spotlight background', background), crop, info, photoActions, file);
+    photos.append(input('Spotlight background', background), info, photoActions, file);
     const format = el('div','art-actions art-formats');
     format.setAttribute('role','group');
     format.setAttribute('aria-label','Artwork format');
@@ -315,7 +317,10 @@ export function studio(container, published, controls) {
     const canvas = el('canvas','');
     const figure = el('figure','art-preview');
     const size = el('figcaption','');
-    figure.append(canvas, size);
+    size.setAttribute('role','status');
+    const retryPreview = button('Retry preview', () => render(selection.height));
+    retryPreview.hidden = true;
+    figure.append(crop, canvas, size, retryPreview);
     const caption = el('textarea','');
     caption.readOnly = true;
     caption.rows = 6;
@@ -336,8 +341,22 @@ export function studio(container, published, controls) {
       input('Caption', caption), input('Public link', url), disclaimer, shortcuts);
     grid.append(editor, figure);
     shell.replaceChildren(grid);
-    let selection, portraitImage;
+    let selection, portraitImage, renderedItem, shownArt, cropFrame = 0;
+    function cancelCrop() {
+      if (cropFrame) cancelAnimationFrame(cropFrame);
+      cropFrame = 0;
+    }
+    function previewFailed() {
+      portraitImage = shownArt = renderedItem = null;
+      canvas.hidden = true;
+      size.textContent = 'The approved image couldn’t load. Try again or choose the crowd photo.';
+      retryPreview.hidden = false;
+      save.disabled = true;
+    }
     async function render(height) {
+      cancelCrop();
+      shownArt = renderedItem = null;
+      retryPreview.hidden = true;
       const [kind, value] = subject.value.split('/');
       const artist = kind === 'artist' ? release.artists.find(a => a.id === value) : null;
       const group = kind === 'round' ? Number(value) : null;
@@ -387,19 +406,44 @@ export function studio(container, published, controls) {
         const art = dj?.photo ? await portraitImage : crowd;
         if (selection !== item || !active()) return;
         drawArtwork(canvas, state, item, crest, art);
+        shownArt = art;
+        renderedItem = item;
         canvas.setAttribute('aria-label', (dj?.name || roundTitle(group)) + ' promotional artwork');
         canvas.hidden = false;
         size.textContent = '1080 × ' + height + ' px · PNG';
         save.disabled = false;
       } catch {
-        if (selection === item) {
-          portraitImage = null;
-          size.textContent = 'The approved image couldn’t load. Try again or choose the crowd photo.';
-        }
+        if (selection === item && active()) previewFailed();
       }
+    }
+    function adjustCrop() {
+      if (!selection?.dj?.photo || selection.height !== 1920 || !active()) return;
+      // A still-loading image uses the normal selection token checks. Once
+      // drawn, keep that same approved image visible during the gesture.
+      if (!shownArt || canvas.hidden) {
+        void render(selection.height);
+        return;
+      }
+      const focus = Number(position.value) / 100;
+      if (focus === selection.focus) return;
+      selection = {...selection, focus};
+      save.disabled = true;
+      message.textContent = '';
+      if (cropFrame) return;
+      cropFrame = requestAnimationFrame(() => {
+        cropFrame = 0;
+        if (!active() || !shownArt || canvas.hidden) return;
+        const item = selection;
+        try {
+          drawArtwork(canvas, state, item, crest, shownArt);
+          renderedItem = item;
+          save.disabled = false;
+        } catch { previewFailed(); }
+      });
     }
     async function download() {
       const chosen = selection;
+      if (!active() || !chosen || renderedItem !== chosen || save.disabled) return;
       save.disabled = true;
       message.textContent = 'Rechecking the public version…';
       try {
@@ -418,7 +462,7 @@ export function studio(container, published, controls) {
       } catch {
         if (selection === chosen) message.textContent = 'Couldn’t verify or export this artwork. Reconnect and try again.';
       } finally {
-        if (selection === chosen) save.disabled = false;
+        if (selection === chosen && renderedItem === chosen && active()) save.disabled = false;
       }
     }
     async function copy(field) {
@@ -433,7 +477,7 @@ export function studio(container, published, controls) {
     }
     subject.addEventListener('change', () => render(selection.height));
     background.addEventListener('change', () => render(selection.height));
-    position.addEventListener('input', () => render(selection.height));
+    position.addEventListener('input', adjustCrop);
     await render(artwork.height === 1080 ? 1080 : 1920);
   }
   load().catch(() => blocked('Couldn’t verify the public version or load the artwork. Reconnect and try again.'));
