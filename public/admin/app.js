@@ -856,7 +856,19 @@ async function prepareEditor(){
  if(changedImage){
   const file=$('#file');
   file.disabled=true;
-  try{photoId=(await api('upload',{jpeg:picture})).id;rememberPortrait(photoId,picture);changedImage=false}
+  try{
+   const jpeg=picture,expected=await jpegHash(jpeg);
+   const receipt=await api('upload',{jpeg});
+   // Never attach or cache bytes under an unrelated content-addressed ID.
+   // A lost receipt can be retried with exactly the same JPEG; the server
+   // stores it idempotently by hash. Keep changedImage true until confirmed.
+   if(receipt?.id!==expected)throw Error('The service could not confirm the selected portrait.');
+   photoId=expected;rememberPortrait(expected,jpeg);changedImage=false;
+  }catch(ex){
+   // Preserve the existing owner/session and conflict recovery boundaries.
+   if(ex.status===401||ex.status===409||ex.code==='OWNER_CHANGED')throw ex;
+   throw Error((ex.message||'Could not confirm the portrait upload.')+' Your chosen photo is still in this card. Try again when ready.');
+  }
   finally{file.disabled=false}
  }
 }
