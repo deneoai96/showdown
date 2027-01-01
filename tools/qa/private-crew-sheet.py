@@ -101,6 +101,8 @@ def exercise(browser, width, owner, zone):
                 assert 'outside venue hours' in alltext and 'needs a valid set' in alltext and 'unset' in alltext
                 assert 'minutes clear between sets' in alltext and '2:01 am sun' not in alltext
                 assert 'set length needs' in alltext
+                assert 'synthetic 00 → synthetic 02 overlaps by 15 min' in alltext
+                assert 'final checks and awards run past 2 am' in alltext
         p.evaluate("document.querySelector('#printsheet').remove()")
         expect(p.locator('[data-act=sheet]')).to_be_focused()
 
@@ -112,11 +114,27 @@ def exercise(browser, width, owner, zone):
         expect(p.locator('[data-act=printCrewSheet]')).to_have_text('Print private draft')
         print_copy(False)
 
-        p.locator('[data-set=fixture-3] [data-time=start]').fill('17:42')
+        # The long first set intersects several subsequent sets; the
+        # final invalid slot must not hide a closing overrun of a valid one.
+        p.locator('[data-set=fixture-0] [data-time=end]').fill('18:53')
+        p.locator('[data-set=fixture-22] [data-time=end]').fill('')
+        p.locator('[data-set=fixture-23] [data-time=start]').fill('01:40')
+        p.locator('[data-set=fixture-23] [data-time=end]').fill('01:59')
+        p.locator('[data-set=fixture-24] [data-time=start]').fill('02:00')
         p.locator('[data-set=fixture-24] [data-time=end]').fill('02:01')
-        p.locator('[data-set=fixture-23] [data-time=end]').fill('')
         p.locator('[name=length]').fill('')
+        check = p.locator('#scheduleErrors')
+        if check.get_attribute('open') is None:
+            check.locator('summary').click()
+        nested = 'Synthetic 00 → Synthetic 02 overlaps by 15 min.'
+        closing = 'Final checks and awards run past 2 am.'
+        expect(check).to_contain_text(nested)
+        expect(check).to_contain_text(closing)
+        expect(check).to_contain_text('Synthetic 22 needs a valid set inside venue hours.')
+        expect(p.locator('#scheduleSets')).to_have_text('23 / 25')
         open_sheet()
+        expect(p.locator('#crewSheetReview')).to_contain_text(nested)
+        expect(p.locator('#crewSheetReview')).to_contain_text(closing)
         expect(p.locator('#crewSheetReview')).to_contain_text('PLANNING ONLY')
         expect(p.locator('#crewSheetReview')).to_contain_text('Unsaved edits')
         expect(p.locator('#crewSheetReview')).to_contain_text('Outside venue hours')
