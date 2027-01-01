@@ -237,11 +237,11 @@ button:focus-visible,a:focus-visible{box-shadow:0 0 0 2px #000}
 #pop .dialog-head button{flex:none;min-height:44px}
 
 /* Private timetable diagnostics: compact local cues and actionable checks. */
-#scheduleErrorList{list-style:none;padding:0;display:grid;gap:10px}
-#scheduleErrorList li{padding:12px 0;border-top:1px solid #555;min-width:0;overflow-wrap:anywhere;scroll-margin-block:16px}
-#scheduleErrorList li .buttons{margin-top:8px}
-#scheduleErrorList li button{white-space:normal;text-align:left}
-#scheduleErrorList li:focus{outline:2px solid white;outline-offset:3px}
+.timing-check-list{list-style:none;padding:0;display:grid;gap:10px}
+.timing-check-list li{padding:12px 0;border-top:1px solid #555;min-width:0;overflow-wrap:anywhere;scroll-margin-block:16px}
+.timing-check-list li .buttons{margin-top:8px}
+.timing-check-list li button{white-space:normal;text-align:left}
+.timing-check-list li:focus{outline:2px solid white;outline-offset:3px}
 .schedule-row-warning{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;background:#252525;border-left:3px solid white;font-size:13px;overflow-wrap:anywhere}
 .schedule-row-warning span{flex:1 1 170px;min-width:0}
 .schedule-row-warning button{flex:none}
