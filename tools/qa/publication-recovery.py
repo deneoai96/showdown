@@ -7,7 +7,7 @@ import subprocess
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(browser, site, mode, width, owner):
+def exercise(browser, site, mode, width, owner, resume=""):
     ctx = browser.new_context(viewport={'width': width, 'height': 860}, service_workers='block', reduced_motion='reduce')
     p = ctx.new_page()
     p.set_default_timeout(6500)
@@ -34,6 +34,13 @@ def exercise(browser, site, mode, width, owner):
         if r.request.url == site+'/api/backstage':
             action = r.request.post_data_json['action']
             calls.append(action)
+            # Only the explicit reauthentication step receives a synthetic
+            # interrupted verification acknowledgement. The local server
+            # actually redeems the code and establishes the owner cookie.
+            if resume and action == 'verify' and calls.count('verify') > 1:
+                response = r.fetch()
+                assert response.status == 200
+                return r.fulfill(response=response, json={'ok': True})
             if action in ('publishProfiles', 'publish'):
                 assert sum(a in ('publishProfiles','publish') for a in calls)==1
                 if mode=='storage-blocked':
@@ -78,6 +85,11 @@ def exercise(browser, site, mode, width, owner):
                     return
                 if fault == 'expired':
                     return r.fulfill(status=401, json={'error': 'Please sign in.'})
+                if fault == 'wrong-owner':
+                    response = r.fetch()
+                    data = response.json()
+                    data['actor'] = other if data['actor'] == actor else actor
+                    return r.fulfill(response=response, json=data)
                 if fault in ('false-draft', 'false-public', 'epoch'):
                     response = r.fetch()
                     data = response.json()
@@ -96,6 +108,43 @@ def exercise(browser, site, mode, width, owner):
             current['draft']['artists'][5]['notes']='Concurrent edit during feed verification'
             changed.append(api('save',version=current['version'],draft=current['draft']))
         r.continue_()
+
+    def sign_in_again(who, raw, load_fault=''):
+        before_counts = {key: calls.count(key) for key in ('login', 'verify', 'sessionStatus')}
+        p.fill('[name=email]', who.lower()+'@example.invalid')
+        p.click('#access [type=submit]')
+        p.wait_for_selector('[name=code]')
+        p.click('#access [type=submit]')
+        if resume:
+            expected = 'Dene' if who.lower() == 'dene' else 'Joel'
+            expect(p.locator('#verifyRecovery')).to_be_visible()
+            p.get_by_role('button', name='Check current sign-in').click()
+            go = p.get_by_role('button', name='Continue as '+expected)
+            expect(go).to_be_visible()
+            assert p.evaluate('(key)=>sessionStorage.getItem(key)', receipt_key) == raw
+            if load_fault:
+                faults.append(load_fault)
+                go.click()
+                expect(p.locator('#verifyRecoveryStatus')).to_contain_text('Could not open the confirmed owner workspace')
+                assert p.locator('.hero').count() == 0
+                assert p.locator('#publicationRecoveryHome').count() == 0
+                assert p.evaluate('(key)=>sessionStorage.getItem(key)', receipt_key) == raw
+                p.get_by_role('button', name='Check current sign-in').click()
+                expect(go).to_be_visible()
+            # Exercise explicit owner confirmation with keyboard on desktop.
+            if width >= 768:
+                go.focus()
+                p.keyboard.press('Enter')
+            else:
+                go.click()
+        p.wait_for_selector('.hero')
+        if resume:
+            expect(p.locator('#view h1')).to_be_focused()
+            assert calls.count('login') == before_counts['login']+1
+            assert calls.count('verify') == before_counts['verify']+1
+            assert calls.count('sessionStatus') == before_counts['sessionStatus']+(2 if load_fault else 1)
+            assert p.evaluate('(key)=>sessionStorage.getItem(key)', receipt_key) == raw
+            assert sum(a in ('publishProfiles','publish') for a in calls)==1
 
     p.route('**/*', intercept)
     p.goto(site+'/admin/')
@@ -206,32 +255,21 @@ def exercise(browser, site, mode, width, owner):
         if mode=='reload-owner':
             act('close')
             act('logout')
-            p.fill('[name=email]',other.lower()+'@example.invalid')
-            p.click('#access [type=submit]')
-            p.wait_for_selector('[name=code]')
-            p.click('#access [type=submit]')
-            p.wait_for_selector('.hero')
+            sign_in_again(other, raw)
             assert p.locator('#publicationRecoveryHome').count()==0
             act('go','publish')
             assert p.locator('#pendingPublication').count()==0
             assert api('load')['actor']==other
             assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
             act('logout')
-            p.fill('[name=email]',owner+'@example.invalid')
-            p.click('#access [type=submit]')
-            p.wait_for_selector('[name=code]')
-            p.click('#access [type=submit]')
-            p.wait_for_selector('.hero')
+            sign_in_again(owner, raw, resume if resume in ('partial','wrong-owner') else '')
         elif mode not in ('reload-held','reload-inflight-commit'):
-            if mode=='reload-expired':
+            if mode=='reload-expired' or resume:
                 faults.append('expired')
             p.reload()
-            if mode=='reload-expired':
+            if mode=='reload-expired' or resume:
                 p.wait_for_selector('[name=email]')
-                p.fill('[name=email]',owner+'@example.invalid')
-                p.click('#access [type=submit]')
-                p.wait_for_selector('[name=code]')
-                p.click('#access [type=submit]')
+                sign_in_again(owner, raw, resume if resume in ('partial','wrong-owner') else '')
             p.wait_for_selector('.hero')
         if mode not in ('reload-held','reload-inflight-commit'):
             expect(p.locator('#publicationRecoveryHome')).to_be_visible()
@@ -326,15 +364,28 @@ def exercise(browser, site, mode, width, owner):
     assert p.evaluate('sessionStorage.length===0 && localStorage.length===0')
     assert not errors, errors
     ctx.close()
-    print('PASS', mode, width, 'single explicit publish; exact current release; private draft preserved')
+    print('PASS', mode, width, owner, 'reauth='+resume if resume else '', 'single explicit publish; exact current release; private draft preserved', flush=True)
 
 
 if __name__ == '__main__':
     modes=('partial','lost','dropped','different','actor','superseded','laterdraft','retry','expired','feeds','held','withdraw','race','cancelcheck',
            'reload-lost','reload-dropped','reload-held','reload-owner','reload-expired','reload-laterdraft','reload-feeds','storage-blocked','rejected','success','reload-withdraw','reload-inflight-commit',
            'receipt-epoch','read-false-draft','read-false-public','read-epoch','read-late-epoch')
-    for i, mode in enumerate(modes):
-        if len(sys.argv)>1 and mode not in sys.argv[1:]: continue
+    cases=[(mode,(320,390,768,1440)[i%4],('dene','joel')[i%2],'') for i,mode in enumerate(modes)]
+    # Committed, dropped and withdrawn dispatches; explicit owner switch;
+    # rejected workspace snapshot followed by read-only recovery.
+    cases += [
+        ('reload-expired',320,'dene','normal'),
+        ('reload-expired',1440,'joel','normal'),
+        ('reload-dropped',390,'joel','normal'),
+        ('reload-dropped',768,'dene','normal'),
+        ('reload-owner',390,'dene','wrong-owner'),
+        ('reload-owner',1440,'joel','partial'),
+        ('reload-withdraw',768,'joel','normal'),
+        ('reload-withdraw',320,'dene','normal'),
+    ]
+    for mode,width,owner,resume in cases:
+        if len(sys.argv)>1 and (('verify-resume' if resume else mode) not in sys.argv[1:]): continue
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=str(sock.getsockname()[1])
@@ -346,7 +397,7 @@ if __name__ == '__main__':
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
                 try:
-                    exercise(browser,site,mode,(320,390,768,1440)[i%4],('dene','joel')[i%2])
+                    exercise(browser,site,mode,width,owner,resume)
                 finally:
                     browser.close()
         finally:
