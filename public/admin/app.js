@@ -300,6 +300,17 @@ function checkWorkspaceRead(next,base,expectedActor=''){
      }))invalid();
  }
 }
+// A reviewed local operation needs the exact saved base it was previewed
+// against. Transient invite changes are allowed only through each operation's
+// existing eligibility checks; an incomplete or contradictory read is not a
+// confirmation, even if the response claims the same version.
+function checkReviewWorkspace(next,base,conflict){
+ try{checkWorkspaceRead(next,base)}catch(ex){
+  if(ex.code==='OWNER_CHANGED')throw ex;
+  conflict();
+ }
+ if(next.version!==base.version)conflict();
+}
 let ownerLoading=false;
 function ownerLoadScreen(expectedActor){
  root.innerHTML='<div class="gate"><div id="ownerLoad" data-actor="'+esc(expectedActor)+'">'+crest+
@@ -1575,7 +1586,7 @@ function reviewProfileRestore(){
 // eligibility. Neither read changes the saved draft. A closed review never applies.
 async function restorePreflight(target,form,photos,artists,guard){
  const active=()=>form.isConnected&&pop.open&&restoreTarget===target;
- const conflict=()=>{throw Error('The saved draft or artist reviews changed. Close, refresh and review this revision again.')};
+ const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Close, refresh and review this revision again.')};
  const ids=[...new Set(photos.filter(Boolean))];
  form.inert=true;
  $('#modalmsg').textContent='Checking historical portraits, the saved draft and artist reviews…';
@@ -1590,7 +1601,7 @@ async function restorePreflight(target,form,photos,artists,guard){
   const latest=await api('load');
   if(!active())return false;
   guard();
-  if(latest.actor!==state.actor||latest.version!==target.version||!Array.isArray(latest.invites)||!latest.draft||JSON.stringify(latest.draft)!==JSON.stringify(state.draft))conflict();
+  checkReviewWorkspace(latest,state,conflict);
   if(restoreReviewBlocks(d,latest.invites).some(row=>artists.has(row.id)))conflict();
   return true;
  }catch(ex){
@@ -1818,9 +1829,8 @@ async function applyProfileImport(){
   try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
   if(!pop.open||!form.isConnected||review!==bulkReview)return;
   guard();
-  const conflict=()=>{throw Error('The saved draft or artist reviews changed. Keep your edits, refresh or compare the saved version, then preview again.')};
-  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
-     !Array.isArray(latest.published?.artists))conflict();
+  const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved version, then preview again.')};
+  checkReviewWorkspace(latest,review.base,conflict);
   // The saved revision is the primary guard. Also recheck eligibility so a
   // newly opened artist review or published field cannot be raced by a stale preview.
   const fresh=profilePlan(d,review.data,latest.invites,latest.published);
@@ -1914,9 +1924,8 @@ async function applyBulk(){
   try{latest=await api('load')}catch(ex){if(!pop.open||!form.isConnected||review!==bulkReview)return;throw ex}
   if(!pop.open||!form.isConnected||review!==bulkReview)return;
   guard();
-  const conflict=()=>{throw Error('The saved draft or artist reviews changed. Keep your edits, refresh or compare the saved version, then preview the spreadsheet again.')};
-  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
-     !Array.isArray(latest.published?.artists))conflict();
+  const conflict=()=>{throw Error('The saved draft or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved version, then preview the spreadsheet again.')};
+  checkReviewWorkspace(latest,review.base,conflict);
   for(const row of next.changes){
    const fresh=bulkRowReview(row,latest.invites,latest.published);
    if(fresh.blocked||JSON.stringify(fresh)!==JSON.stringify(review.reviews.get(row.id)))conflict();
@@ -1927,7 +1936,7 @@ async function applyBulk(){
   notice(next.changes.length+' artist'+(next.changes.length===1?'':'s')+' updated in this tab. '+(dirty?'Save draft when ready.':'Matches the saved draft.'));
  }finally{form.inert=false}
 }
-let portraitReview=null,portraitUploading=false,portraitDialog=false;
+let portraitReview=null,portraitUploading=false,portraitChecking=false,portraitDialog=false;
 const portraitSkip=(a,invites,published=state.published)=>a.photo?'Already has a portrait':a.credit?'Has an image credit to review':
  published?.artists?.some(p=>p.id===a.id&&p.photo)?'Has a published portrait to review':
  invites.some(i=>i.artist===a.id)?'Has an open artist review or reply':'';
@@ -2033,17 +2042,22 @@ async function applyPortraitBatch(){
  const chosen=new Set(all('[data-portrait-choice]:checked').map(el=>el.value));
  const rows=plan.rows.filter(r=>chosen.has(r.id));
  if(!rows.length)throw Error('Select at least one portrait to upload.');
- portraitUploading=true;
+ const base=state,active=()=>pop.open&&portraitReview===plan&&state===base;
+ portraitUploading=true;portraitChecking=true;
  const controls=all('#pop button,#pop input');
- controls.forEach(el=>{el.disabled=true});
+ controls.forEach(el=>{el.disabled=el.dataset.act!=='close'});
+ $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
  const done=[],completed=new Set(),skippedIds=new Set(),skipped=[...plan.skipped],remaining=[];
  let failure='';
  try{
   const latest=await api('load');
-  checkOwnerSnapshot(latest);
-  if(latest.actor!==plan.actor||latest.version!==plan.version||
-     (plan.replace&&JSON.stringify(latest.published)!==JSON.stringify(plan.published)))
-   throw Error('Another owner changed the saved draft or release. Keep your edits, refresh or compare the saved version, then preview again.');
+  if(!active())return;
+  const conflict=()=>{throw Error('Another owner changed the saved draft or release, or the saved workspace could not be confirmed. Keep your edits, refresh or compare the saved version, then preview again.')};
+  checkReviewWorkspace(latest,base,conflict);
+  // From here an upload can commit. Keep the dialog open until the receipt
+  // reports which files were added. Only the preceding read can be cancelled.
+  portraitChecking=false;
+  controls.forEach(el=>{el.disabled=true});
   const working=plan.replace?sanitise(d).artists:d.artists,savedArtists=plan.replace?sanitise(latest.draft).artists:latest.draft.artists;
   for(const r of rows){
    const a=working.find(x=>x.id===r.id),saved=savedArtists.find(x=>x.id===r.id);
@@ -2058,9 +2072,10 @@ async function applyPortraitBatch(){
    d=sanitise(copy);rememberPortrait(id,r.jpeg);mark();done.push(r.name);completed.add(r.id);
   }
  }catch(ex){
+  if(portraitChecking&&!active())return;
   failure=ex.status===401?'Sign in again before saving or retrying the remaining images.':ex.message||'An upload failed. Review the remaining images.';
   for(const row of rows)if(!completed.has(row.id)&&!skippedIds.has(row.id))remaining.push(row.name);
- }finally{portraitUploading=false;portraitReview=null}
+ }finally{portraitUploading=false;portraitChecking=false;portraitReview=null}
  render();
  modal('Private portrait upload result',
   '<p>'+done.length+' portrait'+(done.length===1?'':'s')+' added to this tab. No draft save or publication was performed.</p>'+
@@ -2155,16 +2170,14 @@ async function applyBackup(){
  guard();
  const choices=backupChoices(form),next=review.plan.apply(choices);
  const active=()=>pop.open&&form.isConnected&&review===backupRecovery;
- const conflict=()=>{throw Error('The saved draft, public details or artist reviews changed. Keep your edits, refresh or compare the saved draft, then review the backup again.')};
+ const conflict=()=>{throw Error('The saved draft, public details or artist reviews changed, or could not be confirmed. Keep your edits, refresh or compare the saved draft, then review the backup again.')};
  form.inert=true;
  $('#modalmsg').textContent='Checking the latest saved draft and artist reviews…';
  try{
   const latest=await api('load');
   if(!active())return;
   guard();
-  if(latest.actor!==state.actor||latest.version!==review.version||!Array.isArray(latest.invites)||
-   !latest.draft||JSON.stringify(latest.draft)!==JSON.stringify(state.draft)||
-   JSON.stringify(latest.published)!==JSON.stringify(state.published))conflict();
+  checkReviewWorkspace(latest,review.base,conflict);
   let fresh;
   try{fresh=backupDraftPlan(d,review.data,latest.invites,latest.published).apply(choices)}catch{conflict()}
   if(JSON.stringify(fresh)!==JSON.stringify(next))conflict();
@@ -2517,7 +2530,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||$('#crewSheetReview')||['#bulkSelection','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
+  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||$('#crewSheetReview')||portraitChecking||['#bulkSelection','#profileImport','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
@@ -2546,7 +2559,7 @@ document.addEventListener('click',async e=>{
    b.focus({preventScroll:true});
  }
 });
-pop.addEventListener('cancel',e=>{if(portraitUploading||publicationSending)e.preventDefault()});
+pop.addEventListener('cancel',e=>{if((portraitUploading&&!portraitChecking)||publicationSending)e.preventDefault()});
 pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const opener=dialogReturn;dialogReturn=null;dialogHeaderSize.disconnect();const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;pendingSheet=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});
