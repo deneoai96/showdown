@@ -644,7 +644,7 @@ function drawPreview(){
  (picture?'<small>'+esc(p.credit)+'</small>':'')+'<p class="tag">'+esc([p.city,p.genres].filter(Boolean).join(' / '))+'</p><p>'+esc(p.bio)+'</p>'+
  (p.listen?'<p class="eyebrow">What to listen for</p><p>'+esc(p.listen)+'</p>':'')+'<div class="buttons mt">'+['instagram','soundcloud','spotify','website'].filter(k=>p[k]).map(k=>'<span class="pill">'+labels[k]+' <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span>').join('')+'</div>';
 }
-async function decodePortrait(file){
+async function decodeUploadPortrait(file){
  if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12000000)throw Error('Use a JPEG, PNG or WebP under 12 MB.');
  return createImageBitmap(file);
 }
@@ -666,7 +666,7 @@ function encodePortrait(canvas){
  throw Error('Choose a less detailed image.');
 }
 async function convert(file,inspect){
- const bmp=await decodePortrait(file);
+ const bmp=await decodeUploadPortrait(file);
  try{
   const c=document.createElement('canvas');paintSquare(c,bmp,.5);
   const jpeg=encodePortrait(c);inspect?.(bmp.width!==bmp.height);return jpeg;
@@ -727,7 +727,7 @@ async function framePortrait(file,focus,opener,applyCrop){
  document.body.append(dialog);
  try{
   dialog.showModal();cancel.focus();
-  const decoded=await decodePortrait(file);
+  const decoded=await decodeUploadPortrait(file);
   if(!dialog.open||!dialog.isConnected){decoded.close();return}
   bmp=decoded;
   label.querySelector('span').textContent=bmp.width>bmp.height?'Left to right':'Top to bottom';
