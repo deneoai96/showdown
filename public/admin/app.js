@@ -4,7 +4,7 @@ import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublic
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan,backupDraftPlan} from './recovery.js';
-import {sanitise,profile,fields,knobs,clock,stamp,issues,arrange,release,allGroups,artistReplyPlan,profileReleasePlan,profileContent,media} from './model.js';
+import {sanitise,profile,fields,knobs,clock,stamp,issues,issueDetails,arrange,release,allGroups,artistReplyPlan,profileReleasePlan,profileContent,media} from './model.js';
 import {studio} from './studio.js';
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],root=$('#app'),pop=$('#pop');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -894,15 +894,60 @@ const knobNames={length:'Set length',change:'Changeover',reset:'Round reset',wel
 // editing. Replacing them on every change loses focus, scroll and pending clicks.
 const inVenue=m=>Number.isInteger(m)&&m>=0&&m<=540;
 const validSet=a=>inVenue(a.start)&&inVenue(a.end)&&a.end>a.start;
-function setRowStatus(row,a){
+function setRowStatus(row,a,checks){
  const label=key=>a[key]!=null&&!inVenue(a[key])?'Outside venue hours':stamp(a[key]);
  const backwards=inVenue(a.start)&&inVenue(a.end)&&a.end<=a.start;
- row.querySelector('small').textContent=label('start')+' to '+label('end')+
-  (backwards?' · End must be after start':'');
+ const timeText=label('start')+' to '+label('end')+(backwards?' · End must be after start':'');
+ const timeDescription=row.querySelector('small');
+ if(timeDescription.textContent!==timeText)timeDescription.textContent=timeText;
+ const warning=row.querySelector('[data-schedule-warning]'),description=warning.querySelector('span');
+ const targetFields=new Set(checks.flatMap(c=>c.targets.filter(t=>t.id===a.id).map(t=>t.field)));
+ const text=checks.length?checks.length+' '+(checks.length===1?'check':'checks')+' · '+checks[0].message+
+  (checks.length>1?' · '+(checks.length-1)+' more':''):'';
+ warning.hidden=!checks.length;
+ if(description.textContent!==text)description.textContent=text;
+ const base='schedule-'+a.id,desc=base+(checks.length?' schedule-warning-'+a.id:'');
  row.querySelectorAll('[data-time]').forEach(el=>{
-  const value=a[el.dataset.time],invalid=value!=null&&!inVenue(value)||(el.dataset.time==='end'&&backwards);
+  const value=a[el.dataset.time],invalid=targetFields.has(el.dataset.time)||value!=null&&!inVenue(value)||(el.dataset.time==='end'&&backwards);
   if(invalid)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');
+  el.setAttribute('aria-describedby',desc);
  });
+ row.querySelector('[type=checkbox]').setAttribute('aria-describedby',desc);
+}
+function scheduleKey(check){return JSON.stringify([check.kind,check.targets])}
+function scheduleTarget(target){
+ const a=target.id&&byId(target.id);
+ if(target.field==='name')return {action:'scheduleArtist',value:a.id,label:'Review name: '+a.name};
+ if(a&&!allGroups.includes(a.round))return {action:'scheduleGroup',value:a.id,label:'Assign group: '+a.name};
+ if(target.field==='rounds')return {action:'go',value:'rounds',label:'Edit groups'};
+ if(a)return {action:'scheduleFocus',value:JSON.stringify(a.locked?{id:a.id,field:'lock'}:target),
+  label:(a.locked?'Locked slot':target.field==='start'?'Start':'End')+': '+a.name};
+ return {action:'scheduleFocus',value:JSON.stringify(target),label:'Timing: '+knobNames[target.field]};
+}
+function scheduleList(checks){
+ const list=$('#scheduleErrorList'),next=new Set();
+ const existing=new Map([...list.children].map(li=>[li.dataset.key,li]));
+ for(const [i,check] of checks.entries()){
+  const key=scheduleKey(check);next.add(key);
+  const li=existing.get(key)||document.createElement('li');
+  li.dataset.key=key;li.tabIndex=-1;
+  const actions=check.targets.map(scheduleTarget).filter((t,i,list)=>list.findIndex(x=>x.value===t.value&&x.action===t.action)===i);
+  // Native time changes can arrive on blur. Keep matching jump controls
+  // mounted while changing only the message (e.g. the overlap in minutes).
+  if(!li.firstChild)li.innerHTML='<p></p><div class="buttons"></div>';
+  if(li.firstChild.textContent!==check.message)li.firstChild.textContent=check.message;
+  const signature=JSON.stringify(actions);
+  if(li._signature!==signature){
+   li.lastChild.innerHTML=actions.map(t=>btn(t.action,esc(t.label),'',t.value)).join('');
+   li._signature=signature;
+  }
+  if(list.children[i]!==li)list.insertBefore(li,list.children[i]||null);
+ }
+ for(const li of [...list.children])if(!next.has(li.dataset.key))li.remove();
+}
+function focusSchedule(el){
+ if(!el)return;
+ el.focus({preventScroll:true});el.scrollIntoView({block:'center',inline:'nearest'});
 }
 function timingIssue(k){
  const [lo,hi]=knobs[k],value=d[k];
@@ -912,20 +957,32 @@ function stats(){
  const timingErrors=[];
  all('[data-knob]').forEach(el=>{
   const issue=timingIssue(el.name);
-  if(issue){timingErrors.push(issue);el.setAttribute('aria-invalid','true')}
+  if(issue){timingErrors.push({kind:'budget-'+el.name,message:issue,targets:[{field:el.name}]});el.setAttribute('aria-invalid','true')}
   else el.removeAttribute('aria-invalid');
  });
  const left=540-d.length*25-d.change*20-d.reset*5-d.welcome-d.awards;
- const errors=[...timingErrors,...issues(d,'times')];
+ const errors=[...timingErrors,...issueDetails(d,'times')];
  const budget=$('#scheduleBudgetValue');
  $('#scheduleBudgetLabel').textContent=timingErrors.length?'Time budget unavailable':'If all sets are '+d.length+' min';
  budget.textContent=timingErrors.length?'Check timing inputs':left<0?-left+' min over':left+' min spare';
  budget.className=timingErrors.length||left<0?'warn':'accent';
  $('#scheduleSets').textContent=d.artists.filter(validSet).length+' / 25';
- const details=$('#scheduleErrors'),ready=$('#scheduleReady');
+ const details=$('#scheduleErrors'),ready=$('#scheduleReady'),status=$('#scheduleStatus');
  details.hidden=!errors.length;ready.hidden=!!errors.length;
  $('#scheduleErrorCount').textContent=errors.length+' timing or approval checks · review before publishing';
- $('#scheduleErrorList').innerHTML=errors.map(esc).join('<br>');
+ const announcement=errors.length?errors.length+' timing or approval '+(errors.length===1?'check':'checks')+' remaining.':'No timing or approval checks remaining.';
+ if(status.textContent!==announcement)status.textContent=announcement;
+ scheduleList(errors);
+ const byRow=new Map();
+ for(const check of errors)for(const id of new Set(check.targets.filter(t=>t.id&&(t.field==='start'||t.field==='end')).map(t=>t.id))){
+  if(!byRow.has(id))byRow.set(id,[]);
+  byRow.get(id).push(check);
+ }
+ all('[data-set]').forEach(row=>{
+  const a=byId(row.dataset.set),checks=byRow.get(a.id)||[];
+  setRowStatus(row,a,checks);
+  row.querySelector('[data-act=scheduleReview]').dataset.val=checks.length?scheduleKey(checks[0]):'';
+ });
  ready.textContent=errors.length?'':'Timetable fits · '+(540-Math.max(...d.artists.map(a=>a.end))-d.awards-d.reset)+' minutes spare after final checks and awards';
 }
 function scheduleChanged(){
@@ -939,14 +996,16 @@ function times(){
  $('#view').innerHTML=heading('Set times','Saturday 23 January 5 pm to Sunday 24 January 2 am, Melbourne time. Enter minutes below.',jump('rounds','Edit groups'))+
  '<div class="card stack"><div class="timings">'+Object.entries(knobs).map(([k,[lo,hi]])=>input(knobNames[k],k,d[k],'type="number" data-knob min="'+lo+'" max="'+hi+'"')).join('')+'</div><div id="budget"><div class="row"><div><span class="eyebrow" id="scheduleBudgetLabel"></span><h2 id="scheduleBudgetValue"></h2></div><div><span class="eyebrow">Sets entered</span><h2 id="scheduleSets"></h2></div>'+btn('arrange','Fit unlocked sets','main')+'</div>'+
  '<p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p></div>'+
- '<div id="checks"><details id="scheduleErrors" class="errors" hidden><summary id="scheduleErrorCount"></summary><p id="scheduleErrorList" class="mt"></p></details><p id="scheduleReady" class="accent" hidden></p></div></div>'+
+ '<div id="checks"><details id="scheduleErrors" class="errors" hidden><summary id="scheduleErrorCount"></summary><ul id="scheduleErrorList" class="mt"></ul></details><p id="scheduleStatus" class="sr-schedule" role="status" aria-live="polite" aria-atomic="true"></p><p id="scheduleReady" class="accent" hidden></p></div></div>'+
  (!allocated.length?'<div class="card"><h3>Waiting for round groups</h3><p class="muted mt">Assign the 25 DJs before fitting their sets. You can test the time budget above now.</p></div>':'')+
  [1,2,3,4,5].map(i=>{
   const group=allocated.filter(a=>a.round===i);if(!group.length)return '';
   return '<div class="card"><div class="row mb"><h3>Round '+i+'</h3><span class="tag">Start &nbsp; / &nbsp; End &nbsp; / &nbsp; Lock</span></div>'+
    group.map(a=>'<div class="set" data-set="'+a.id+'"><strong>'+esc(a.name)+'<small id="schedule-'+a.id+'"></small></strong>'+
    ['start','end'].map(k=>'<input type="time" aria-label="'+esc(a.name)+' '+k+'" aria-describedby="schedule-'+a.id+'" value="'+mins(a[k])+'" data-time="'+k+'" '+(a.locked?'disabled':'')+'>').join('')+
-   '<label class="check"><input type="checkbox" aria-label="Lock '+esc(a.name)+'" '+(a.locked?'checked':'')+'></label></div>').join('')+'</div>';
+   '<label class="check"><input type="checkbox" aria-label="Lock '+esc(a.name)+'" '+(a.locked?'checked':'')+'></label>'+
+   '<div class="schedule-row-warning" data-schedule-warning hidden><span id="schedule-warning-'+a.id+'"></span>'+
+   btn('scheduleReview','Review set checks','','','aria-label="Review set checks for '+esc(a.name)+'"')+'</div></div>').join('')+'</div>';
  }).join('')+
  '<div class="buttons">'+btn('sheet','Review private running sheet')+jump('publish','Go to publisher')+'</div>';
  all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;scheduleChanged()});
@@ -960,9 +1019,8 @@ function times(){
   };
   inputs.forEach(el=>el.onchange=()=>{
    a[el.dataset.time]=minutes(el.value);
-   setRowStatus(row,a);scheduleChanged();
+   scheduleChanged();
   });
-  setRowStatus(row,a);
  });stats();
 }
 let pendingSheet=null;
@@ -2279,6 +2337,27 @@ async function action(key,v){
  case 'confirmSlot':
   if(!pendingSlot)throw Error('Choose the placement again.');
   placeArtist(pendingSlot.command,true);return;
+ case 'scheduleFocus':{
+  if(page!=='times')return;
+  const target=JSON.parse(v),row=target.id&&all('[data-set]').find(el=>el.dataset.set===target.id);
+  const el=row?(byId(target.id).locked?row.querySelector('[type=checkbox]'):row.querySelector('[data-time="'+target.field+'"]')):
+   all('[data-knob]').find(el=>el.name===target.field);
+  focusSchedule(el);return;
+ }
+ case 'scheduleReview':{
+  if(page!=='times')return;
+  const item=[...$('#scheduleErrorList').children].find(li=>li.dataset.key===v);
+  if(item){$('#scheduleErrors').open=true;focusSchedule(item)}return;
+ }
+ case 'scheduleGroup':{
+  if(page!=='times'||!byId(v))return;
+  page='rounds';render();
+  const el=all('[data-act=place]').find(b=>b.dataset.val===v&&!b.disabled);
+  if(el)focusSchedule(el);else{window.scrollTo(0,0);focusWorkspace()}
+  return;
+ }
+ case 'scheduleArtist':
+  if(page==='times'&&byId(v)){filter='';ownerQueue='';search='';page='artists';render();await edit(v)}return;
  case 'arrange':reviewFit();return;
  case 'confirmFit':{
   if(!pendingFit?.count||pendingFit.source!==d||pendingFit.snapshot!==JSON.stringify(d))

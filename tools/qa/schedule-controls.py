@@ -11,7 +11,7 @@ ROOT = Path('dist').resolve()
 BASE = 'https://showdown.test/admin/'
 
 
-def exercise(browser, width, height, owner, touch):
+def exercise(browser, width, height, owner, touch, scenario='controls'):
     acts = [dict(id=f'fixture-{i}', name=f'Synthetic {i:02}', city='', genres='',
                  owner=owner, nameOK=True, profileOK=True, photoOK=True,
                  notes='Synthetic private note', credit='', bio='', listen='',
@@ -20,6 +20,13 @@ def exercise(browser, width, height, owner, touch):
             for i in range(25)]
     # One separate overlapping row keeps the diagnostics open during editing.
     acts[2].update(start=42, end=57)
+    if scenario == 'targets':
+        acts[3].update(round=None, end=None, nameOK=False)
+        acts[23].update(start=520, end=539)
+        acts[24].update(start=540, end=540, locked=True)
+    elif scenario == 'stress':
+        for a in acts:
+            a.update(start=420,end=435)
     state = dict(actor=owner, version=2, initialRevision=1,
                  draft=dict(artists=acts, notice='', length=15, change=3, reset=5,
                             welcome=8, awards=10),
@@ -77,6 +84,52 @@ def exercise(browser, width, height, owner, touch):
         context.route('**/*', intercept)
         page.goto(BASE)
         act('go', 'times')
+        if scenario == 'targets':
+            checks=page.locator('#scheduleErrors')
+            checks.locator('summary').click()
+            def warning(text):
+                return page.locator('#scheduleErrorList li').filter(has_text=text)
+            def target(text, label):
+                warning(text).get_by_role('button',name=label,exact=True).click()
+            target('Final checks and awards','End: Synthetic 23')
+            expect(time(23,'end')).to_be_focused()
+            target('Final checks and awards','Timing: Awards')
+            expect(page.locator('[name=awards]')).to_be_focused()
+            target('Synthetic 24 needs a valid set','Locked slot: Synthetic 24')
+            expect(lock(24)).to_be_focused()
+            expect(lock(24)).to_be_checked()
+            expect(time(24,'end')).to_be_disabled()
+            target('Synthetic 03 needs a valid set','Assign group: Synthetic 03')
+            expect(page.locator('[data-dj=fixture-3]')).to_be_focused()
+            act('go','times')
+            checks.locator('summary').click()
+            target('Round 1 has','Edit groups')
+            expect(page.get_by_role('heading',name='Round builder')).to_be_focused()
+            act('go','times')
+            checks.locator('summary').click()
+            target('Confirm display name for Synthetic 03','Review name: Synthetic 03')
+            expect(page.locator('#reviewArtistTitle')).to_have_text('Synthetic 03')
+            expect(page.locator('#reviewArtistTitle')).to_be_focused()
+            assert state == original and requests == ['load'] and not writes
+            assert not errors, errors
+            print(f'PASS {width}x{height} {owner}: closing, knob, locked invalid row, missing round and name approval destinations')
+            return
+        if scenario == 'stress':
+            checks=page.locator('#scheduleErrors')
+            checks.locator('summary').click()
+            expect(page.locator('#scheduleErrorList li')).to_have_count(300)
+            for i in [0,12,24]:
+                expect(row(i).locator('[data-schedule-warning]')).to_contain_text('24 checks')
+            row(24).get_by_role('button',name='Review set checks for Synthetic 24',exact=True).click()
+            warning=page.locator('#scheduleErrorList li:focus')
+            expect(warning).to_contain_text('Synthetic 24')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+            time(24,'end').fill('00:16')
+            expect(page.locator('#scheduleErrorList li')).to_have_count(300)
+            assert state == original and requests == ['load'] and not writes
+            assert not errors, errors
+            print(f'PASS {width}x{height} {owner}: 300 issues, bounded local cues and navigation')
+            return
         assert row(20).locator('small').inner_text() == '11:48 pm Sat to 12:03 am Sun'
         check = page.locator('#checks details')
         check.locator('summary').click()
@@ -125,6 +178,44 @@ def exercise(browser, width, height, owner, touch):
         expect(time(21, 'start')).to_have_value('00:08')
         expect(check).to_have_attribute('open', '')
         assert 'Synthetic 20' in check.inner_text() and 'Synthetic 21' in check.inner_text()
+        # Warnings identify both ends of the conflict; local controls link to the exact issue.
+        expect(time(20,'end')).to_have_attribute('aria-invalid','true')
+        expect(time(21,'start')).to_have_attribute('aria-invalid','true')
+        expect(row(20).locator('[data-schedule-warning]')).to_contain_text('Synthetic 20')
+        expect(row(21).locator('[data-schedule-warning]')).to_contain_text('Synthetic 21')
+        assert 'schedule-warning-fixture-20' in time(20,'end').get_attribute('aria-describedby')
+        expect(page.locator('#scheduleStatus')).to_have_attribute('role','status')
+        # From the later conflicted row, open the right warning and focus the other endpoint.
+        row(21).get_by_role('button',name='Review set checks for Synthetic 21',exact=True).click()
+        expect(check).to_have_attribute('open','')
+        issue=page.locator('#scheduleErrorList li').filter(has_text='Synthetic 20').filter(has_text='Synthetic 21')
+        expect(issue).to_be_focused()
+        jump=issue.get_by_role('button',name='End: Synthetic 20',exact=True)
+        page.keyboard.press('Tab')
+        expect(jump).to_be_focused()
+        page.keyboard.press('Enter')
+        expect(time(20,'end')).to_be_focused()
+        assert time(20,'end').evaluate('(el) => {const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight}')
+        # Keep summary jump nodes mounted when only the overlap duration changes.
+        page.evaluate("window.jumpNode=[...document.querySelectorAll('#scheduleErrorList button')].find(b=>b.textContent==='End: Synthetic 20')")
+        time(20,'end').fill('00:11')
+        expect(issue).to_contain_text('3 min overlap')
+        assert page.evaluate("window.jumpNode===[...document.querySelectorAll('#scheduleErrorList button')].find(b=>b.textContent==='End: Synthetic 20')")
+        time(20,'end').fill('00:10')
+        # The locked end remains disabled; jumping targets Lock without changing it.
+        lock(20).check()
+        expect(time(20,'end')).to_be_disabled()
+        row(21).get_by_role('button',name='Review set checks for Synthetic 21',exact=True).click()
+        locked=issue.get_by_role('button',name='Locked slot: Synthetic 20',exact=True)
+        if touch:
+            locked.tap()
+        else:
+            locked.click()
+        expect(lock(20)).to_be_focused()
+        expect(lock(20)).to_be_checked()
+        expect(time(20,'end')).to_be_disabled()
+        lock(20).uncheck()
+        expect(time(20,'end')).to_be_enabled()
         # Explicitly invalid timing and invalid budget must not appear valid.
         time(20, 'end').fill('02:01')
         expect(time(20, 'end')).to_have_attribute('aria-invalid', 'true')
@@ -140,7 +231,7 @@ def exercise(browser, width, height, owner, touch):
         expect(row(20).locator('small')).to_contain_text('Unset')
         expect(page.locator('#scheduleSets')).to_have_text('24 / 25')
         time(20, 'end').fill('00:10')
-        expect(time(20, 'end')).not_to_have_attribute('aria-invalid', 'true')
+        expect(time(20, 'end')).to_have_attribute('aria-invalid', 'true')
         page.locator('[name=length]').fill('')
         expect(page.locator('[name=length]')).to_have_attribute('aria-invalid', 'true')
         expect(page.locator('#budget')).to_contain_text('Check timing inputs')
@@ -162,6 +253,12 @@ def exercise(browser, width, height, owner, touch):
         time(20, 'end').fill('00:03')
         expect(page.locator('#checks')).to_contain_text('Timetable fits')
         expect(check).to_be_hidden()
+        expect(row(20).locator('[data-schedule-warning]')).to_be_hidden()
+        expect(row(21).locator('[data-schedule-warning]')).to_be_hidden()
+        expect(time(20,'end')).not_to_have_attribute('aria-invalid','true')
+        expect(time(21,'start')).not_to_have_attribute('aria-invalid','true')
+        assert time(20,'end').get_attribute('aria-describedby') == 'schedule-fixture-20'
+        expect(page.locator('#scheduleStatus')).to_contain_text('No timing or approval checks')
         lock(20).check()
         expect(time(20, 'end')).to_be_disabled()
         assert page.evaluate("""() => {
@@ -204,5 +301,8 @@ with sync_playwright() as pw:
             (1440, 820, 'Dene', False)
         ]:
             exercise(browser, width, height, owner, touch)
+        for width,height,owner,touch in [(390,844,'Joel',True),(1440,820,'Dene',False)]:
+            for scenario in ['targets','stress']:
+                exercise(browser,width,height,owner,touch,scenario)
     finally:
         browser.close()

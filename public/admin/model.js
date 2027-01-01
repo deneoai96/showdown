@@ -128,51 +128,62 @@ export function sanitise(input){
  return d;
 }
 export const allGroups=[1,2,3,4,5];
+// Keep the public/server validator's string contract while allowing the
+// private editor to navigate to the exact relevant controls without parsing names.
 export function issues(d,stage,groups){
- if(groups!==undefined&&stage!=='rounds')return ['Choose individual groups only in the Rounds release.'];
+ return issueDetails(d,stage,groups).map(row=>row.message);
+}
+export function issueDetails(d,stage,groups){
+ const item=(kind,message,targets=[])=>({kind,message,targets});
+ const at=(a,field)=>({id:a.id,field});
+ if(groups!==undefined&&stage!=='rounds')return [item('selection','Choose individual groups only in the Rounds release.')];
  if(stage==='rounds'&&groups!==undefined&&(!Array.isArray(groups)||!groups.length||
    groups.length>5||new Set(groups).size!==groups.length||!groups.every(n=>allGroups.includes(n))))
-   return ['Select one or more complete groups. To hide them all, select Lineup.'];
+   return [item('selection','Select one or more complete groups. To hide them all, select Lineup.')];
  if(stage==='hidden')return [];
  const errors=[];
- if(!['lineup','rounds','times'].includes(stage))return ['Unknown release.'];
- for(const a of d.artists)if(!a.nameOK)errors.push('Confirm display name for '+a.name+'.');
+ if(!['lineup','rounds','times'].includes(stage))return [item('stage','Unknown release.')];
+ for(const a of d.artists)if(!a.nameOK)errors.push(item('name','Confirm display name for '+a.name+'.',[at(a,'name')]));
  if(stage==='lineup')return errors;
  for(let i=1;i<=5;i++){
   let n=d.artists.filter(a=>a.round===i).length;
-  if((stage==='times'||!groups||groups.includes(i))&&n!==5)errors.push('Round '+i+' has '+n+' of 5 DJs.');
+  if((stage==='times'||!groups||groups.includes(i))&&n!==5)errors.push(item('round-'+i,'Round '+i+' has '+n+' of 5 DJs.',[{field:'rounds'}]));
  }
  if(stage!=='times')return errors;
- // Isolate invalid ranges first. An unset/NaN or reversed slot must not
- // affect sorting, hide a valid neighbour, or suppress the boundary checks.
+ // Isolate invalid ranges first; invalid values must not affect other checks.
+ const inVenue=m=>Number.isInteger(m)&&m>=0&&m<=540;
  const list=d.artists.filter(a=>{
-  const valid=Number.isInteger(a.start)&&Number.isInteger(a.end)&&a.start>=0&&a.end<=540&&a.end>a.start;
-  if(!valid)errors.push(a.name+' needs a valid set inside venue hours.');
+  const valid=inVenue(a.start)&&inVenue(a.end)&&a.end>a.start;
+  if(!valid){
+   const targets=['start','end'].filter(k=>!inVenue(a[k])).map(k=>at(a,k));
+   if(!targets.length)targets.push(at(a,'end'));
+   errors.push(item('range',a.name+' needs a valid set inside venue hours.',targets));
+  }
   return valid;
  }).sort((a,b)=>a.start-b.start);
- let highestRound=0,latestEnd=0;
+ let highestRound=0,highestArtist=null,latestEnd=0;
  for(let i=0;i<list.length;i++){
   const a=list[i];
   latestEnd=Math.max(latestEnd,a.end);
-  if(a.start<d.welcome)errors.push('Welcome overlaps '+a.name+'.');
+  if(a.start<d.welcome)errors.push(item('welcome','Welcome overlaps '+a.name+'.',[at(a,'start'),{field:'welcome'}]));
   if(allGroups.includes(a.round)){
-   if(a.round<highestRound)errors.push('Round order changes at '+a.name+'.');
-   highestRound=Math.max(highestRound,a.round);
+   if(a.round<highestRound)errors.push(item('order','Round order changes at '+a.name+'.',[at(a,'start'),at(highestArtist,'start')]));
+   if(a.round>highestRound){highestRound=a.round;highestArtist=a}
   }
-  // The production roster is capped at 25. Check every actual overlap,
-  // including nested ranges. Clearance is required between consecutive
-  // valid slots only; don't request a changeover through intervening sets.
+  // Check nested overlaps as well as required clearance between adjacent slots.
   for(let j=0;j<i;j++){
    const prev=list[j],overlap=Math.min(prev.end,a.end)-a.start;
    const pair=prev.name+' → '+a.name;
    const gap=prev.round===a.round?d.change:d.reset;
+   const targets=[at(prev,'end'),at(a,'start')];
    if(j===i-1&&Number.isInteger(gap)&&gap>0&&a.start<prev.end+gap){
-    errors.push(pair+' needs '+gap+' minutes clear between sets'+
-     (overlap>0?' ('+overlap+' min overlap).':'.'));
-   }else if(overlap>0)errors.push(pair+' overlaps by '+overlap+' min.');
+    errors.push(item('overlap',pair+' needs '+gap+' minutes clear between sets'+
+     (overlap>0?' ('+overlap+' min overlap).':'.'),targets));
+   }else if(overlap>0)errors.push(item('overlap',pair+' overlaps by '+overlap+' min.',targets));
   }
  }
- if(list.length&&latestEnd+d.reset+d.awards>540)errors.push('Final checks and awards run past 2 am.');
+ if(list.length&&latestEnd+d.reset+d.awards>540)errors.push(item('closing','Final checks and awards run past 2 am.',
+  [...list.filter(a=>a.end===latestEnd).map(a=>at(a,'end')),{field:'reset'},{field:'awards'}]));
  return errors;
 }
 export function arrange(d){
