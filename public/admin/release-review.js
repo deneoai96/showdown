@@ -205,3 +205,18 @@ export function clearPublicationReceipt(storage,actor){
  storage.removeItem(key);
  if(storage.getItem(key)!==null)throw Error('Publication receipt could not be cleared.');
 }
+
+// Exercise the same storage operations without creating or removing an owner
+// receipt. Clear a stale probe first so a silent write cannot pass by accident.
+export function probePublicationStorage(storage){
+ const key='showdown.backstage.publication.probe.v1';
+ const clear=()=>{
+  storage.removeItem(key);
+  if(storage.getItem(key)!==null)throw Error('Publication storage could not be cleared.');
+ };
+ clear();
+ try{
+  storage.setItem(key,'1');
+  if(storage.getItem(key)!=='1')throw Error('Publication storage was not retained.');
+ }finally{clear()}
+}
