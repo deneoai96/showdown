@@ -143,18 +143,36 @@ export function issues(d,stage,groups){
   if((stage==='times'||!groups||groups.includes(i))&&n!==5)errors.push('Round '+i+' has '+n+' of 5 DJs.');
  }
  if(stage!=='times')return errors;
- const list=d.artists.slice().sort((a,b)=>a.start-b.start);
- list.forEach((a,i)=>{
-  if(!Number.isInteger(a.start)||!Number.isInteger(a.end)||a.end<=a.start||a.end>540||a.start<0){errors.push(a.name+' needs a valid set inside venue hours.');return}
-  let prev=list[i-1];
-  if(!i&&a.start<d.welcome)errors.push('Welcome overlaps '+a.name+'.');
-  if(prev){
-   if(a.round<prev.round)errors.push('Round order changes at '+a.name+'.');
-   const gap=prev.round===a.round?d.change:d.reset;
-   if(a.start<prev.end+gap)errors.push(prev.name+' → '+a.name+' needs '+gap+' minutes clear between sets.');
+ // Isolate invalid ranges first. An unset/NaN or reversed slot must not
+ // affect sorting, hide a valid neighbour, or suppress the boundary checks.
+ const list=d.artists.filter(a=>{
+  const valid=Number.isInteger(a.start)&&Number.isInteger(a.end)&&a.start>=0&&a.end<=540&&a.end>a.start;
+  if(!valid)errors.push(a.name+' needs a valid set inside venue hours.');
+  return valid;
+ }).sort((a,b)=>a.start-b.start);
+ let highestRound=0,latestEnd=0;
+ for(let i=0;i<list.length;i++){
+  const a=list[i];
+  latestEnd=Math.max(latestEnd,a.end);
+  if(a.start<d.welcome)errors.push('Welcome overlaps '+a.name+'.');
+  if(allGroups.includes(a.round)){
+   if(a.round<highestRound)errors.push('Round order changes at '+a.name+'.');
+   highestRound=Math.max(highestRound,a.round);
   }
-  if(i===24&&a.end+d.reset+d.awards>540)errors.push('Final checks and awards run past 2 am.');
- });
+  // The production roster is capped at 25. Check every actual overlap,
+  // including nested ranges. Clearance is required between consecutive
+  // valid slots only; don't request a changeover through intervening sets.
+  for(let j=0;j<i;j++){
+   const prev=list[j],overlap=Math.min(prev.end,a.end)-a.start;
+   const pair=prev.name+' → '+a.name;
+   const gap=prev.round===a.round?d.change:d.reset;
+   if(j===i-1&&Number.isInteger(gap)&&gap>0&&a.start<prev.end+gap){
+    errors.push(pair+' needs '+gap+' minutes clear between sets'+
+     (overlap>0?' ('+overlap+' min overlap).':'.'));
+   }else if(overlap>0)errors.push(pair+' overlaps by '+overlap+' min.');
+  }
+ }
+ if(list.length&&latestEnd+d.reset+d.awards>540)errors.push('Final checks and awards run past 2 am.');
  return errors;
 }
 export function arrange(d){
