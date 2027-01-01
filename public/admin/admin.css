@@ -247,3 +247,12 @@ button:focus-visible,a:focus-visible{box-shadow:0 0 0 2px #000}
 .schedule-row-warning button{flex:none}
 .set [aria-invalid="true"]{border:2px solid white}
 .sr-schedule{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* The original is local to the editor; display its actual square crop beside
+   the single-axis control, matching the monochrome public portrait. */
+#portraitCropDialog{width:min(440px,94vw)}
+#portraitCropDialog h2{font-size:clamp(24px,5vw,32px)}
+#portraitCropDialog canvas{display:block;margin-inline:auto;width:min(100%,260px);width:min(100%,260px,35svh);height:auto;filter:grayscale(1)}
+#portraitCropDialog input[type=range]{min-height:44px;padding:0;cursor:pointer}
+#portraitCropDialog .buttons>*{flex:1}
+#portraitCropStatus:empty{display:none}
