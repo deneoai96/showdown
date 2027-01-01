@@ -6,9 +6,9 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(browser, site, width):
+def exercise(browser, site, width, owner):
     page = browser.new_page(viewport={'width': width, 'height': 860},
-                            service_workers='block', reduced_motion='reduce')
+                            service_workers='block', reduced_motion='reduce', has_touch=width<=390)
     page.set_default_timeout(5000)
     errors, reads, writes, held = [], [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -31,11 +31,13 @@ def exercise(browser, site, width):
         }""", colour)
 
     page.goto(site + '/admin/')
+    page.fill('[name=email]', owner+'@example.invalid')
     page.click('#access [type=submit]')
     page.wait_for_selector('[name=code]')
     page.click('#access [type=submit]')
     page.wait_for_selector('.hero')
     initial = post('load')
+    assert initial['actor'].lower() == owner
     guest = page.request.get(site + '/api/lineup').body()
     a, b = initial['draft']['artists'][:2]
     first, second = jpeg('red'), jpeg('blue')
@@ -43,7 +45,7 @@ def exercise(browser, site, width):
              profileOK=True, photoOK=True)
     b.update(name='Fixture second', photo=post('upload', jpeg=second)['id'], credit='Fixture second credit',
              profileOK=True, photoOK=True)
-    post('save', version=initial['version'], draft=initial['draft'])
+    saved = post('save', version=initial['version'], draft=initial['draft'])
     act('refresh')
     expect(page.locator('[data-act=refresh]')).to_be_enabled()
 
@@ -52,6 +54,7 @@ def exercise(browser, site, width):
             return route.continue_() if urlsplit(route.request.url).netloc == urlsplit(site).netloc else route.abort()
         data = route.request.post_data_json
         if data['action'] == 'photo':
+            assert data['expectedOwner'].lower() == owner
             reads.append(data['id'])
             if data['id'] == a['photo']:
                 n = reads.count(a['photo'])
@@ -61,6 +64,9 @@ def exercise(browser, site, width):
                     return route.fulfill(json={'jpeg': ''})
                 if n == 3:
                     return route.fulfill(json={'jpeg': '/9j/AAAA'})
+                if n == 4:
+                    # A real, decoded JPEG belonging to the other synthetic artist.
+                    return route.fulfill(json={'jpeg': second})
             if data['id'] == b['photo']:
                 held.append(route)
                 return
@@ -86,6 +92,18 @@ def exercise(browser, site, width):
     expect(note).to_contain_text('still attached')
     expect(retry).to_be_enabled()
     assert len(reads) == 3
+    retry.focus()
+    retry.press('Enter')
+    try:
+        expect(note).to_contain_text('still attached')
+    except AssertionError:
+        print('WRONG PORTRAIT DISPLAYED',owner,width,page.locator('#portraitSample').get_attribute('src') == 'data:image/jpeg;base64,'+second,flush=True)
+        raise
+    expect(retry).to_be_enabled()
+    expect(page.locator('#portraitSample')).to_be_hidden()
+    expect(retry).to_be_focused()
+    assert len(reads) == 4
+    assert post('load') == saved
     retry.click()
     expect(note).to_have_text('Current portrait')
     expect(page.locator('#portraitSample')).to_have_attribute('src', 'data:image/jpeg;base64,'+first)
@@ -126,12 +144,13 @@ def exercise(browser, site, width):
     act('edit', a['id'])
     expect(page.locator('#portraitSample')).to_have_attribute('src', 'data:image/jpeg;base64,'+first)
     expect(page.locator('[name=city]')).to_have_value('Fixture edited city')
-    assert reads.count(a['photo']) == 4 and not writes
+    assert reads.count(a['photo']) == 5 and not writes
     assert page.request.get(site + '/api/lineup').body() == guest
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
     assert not errors
+    assert post('load') == saved
     page.close()
-    print(f'PASS {width}px: failed + malformed reads, retry, unchanged edits, cached preview, stale response ignored, no writes')
+    print(f'PASS {width}px {owner}: failed, malformed and wrong-image reads, retry, unchanged edits, cached preview, stale response ignored, no writes')
 
 
 if __name__ == '__main__':
@@ -146,8 +165,8 @@ if __name__ == '__main__':
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
             try:
-                for width in (320, 390, 768, 1440):
-                    exercise(browser, site, width)
+                for width, owner in [(320,'dene'),(390,'joel'),(768,'dene'),(1440,'joel')]:
+                    exercise(browser, site, width, owner)
             finally:
                 browser.close()
     finally:
