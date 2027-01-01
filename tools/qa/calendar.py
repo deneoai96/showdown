@@ -37,6 +37,19 @@ def exercise(browser, width, zone):
         assert path.is_relative_to(ROOT)
         return route.fulfill(path=path)
 
+    # Delay the first feed requests on the saved-view navigation. Browser
+    # load completion does not imply the asynchronous feed read is complete.
+    page.add_init_script("""(() => {
+      if(location.search!=='?view=saved')return;
+      const fetch=window.fetch,seen=new Set();
+      window.fetch=async (...args)=>{
+        if(['/api/lineup','/event.json'].includes(args[0])&&!seen.has(args[0])){
+          seen.add(args[0]);
+          await new Promise(resolve=>setTimeout(resolve,300));
+        }
+        return fetch(...args);
+      };
+    })()""")
     ctx.route('**/*', intercept)
     page.clock.set_fixed_time(CROSSING - timedelta(minutes=20))
     page.goto(HOME + '?artist=fixture-21')
@@ -46,12 +59,14 @@ def exercise(browser, width, zone):
     expect(page.locator('.profileSet .when')).to_contain_text('Sun 24 Jan')
 
     def export(control):
+        expect(control).to_be_visible()
+        expect(page.locator('#refresh')).to_be_enabled()
         before = len(reads)
         with page.expect_download() as event:
             control.click()
         raw = event.value.path().read_bytes()
         assert raw.endswith(b'END:VCALENDAR\r\n') and b'\r\n' in raw
-        assert sorted(reads[before:]) == ['/api/lineup', '/event.json'], 'stale export without both reads'
+        assert sorted(reads[before:]) == ['/api/lineup', '/event.json'], f'stale export without both reads: {reads[before:]} (before={before})'
         return raw.decode('utf-8').replace('\r\n ', '')
 
     # Hold a genuine intercepted response while the user changes context.
