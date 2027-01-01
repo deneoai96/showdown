@@ -67,7 +67,7 @@ def exercise(browser, width, actor):
 
     context.route('**/*', intercept)
     page.goto(BASE)
-    page.locator('.dash-action').filter(has_text='Complete profile review').click()
+    page.locator('.dash-action').filter(has_text='Approve profiles').click()
     page.locator('[name=ownerQueue]').select_option('mine')
     page.locator('#find').fill('Fixture')
     def button(action, value=None):
