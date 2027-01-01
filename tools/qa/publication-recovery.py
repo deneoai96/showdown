@@ -146,6 +146,28 @@ def exercise(browser, site, mode, width, owner, resume=""):
             assert p.evaluate('(key)=>sessionStorage.getItem(key)', receipt_key) == raw
             assert sum(a in ('publishProfiles','publish') for a in calls)==1
 
+    preflight = mode.startswith('storage-preflight-')
+    fault = mode.removeprefix('storage-preflight-')
+    if preflight:
+        p.add_init_script("""(() => {
+          const get=Storage.prototype.getItem,set=Storage.prototype.setItem,remove=Storage.prototype.removeItem;
+          const applies=(key)=>String(key).startsWith('showdown.backstage.publication.');
+          window.__storageFault='none';
+          Storage.prototype.getItem=function(key){
+            if(applies(key)&&window.__storageFault==='read')throw Error('Synthetic storage read denied');
+            return get.call(this,key);
+          };
+          Storage.prototype.setItem=function(key,value){
+            if(applies(key)&&window.__storageFault==='write')throw Error('Synthetic storage write denied');
+            if(applies(key)&&window.__storageFault==='silent-write')return;
+            return set.call(this,key,value);
+          };
+          Storage.prototype.removeItem=function(key){
+            if(applies(key)&&window.__storageFault==='remove')throw Error('Synthetic storage remove denied');
+            if(applies(key)&&window.__storageFault==='silent-remove')return;
+            return remove.call(this,key);
+          };
+        })()""")
     p.route('**/*', intercept)
     p.goto(site+'/admin/')
     p.fill('[name=email]', owner+'@example.invalid')
@@ -162,15 +184,56 @@ def exercise(browser, site, mode, width, owner, resume=""):
     saved = api('save', version=before['version'], draft=draft)
     old_public = saved['published']
     act('refresh')
+    if preflight and fault not in ('late','marker'):
+        p.evaluate('(fault)=>window.__storageFault=fault',fault)
     act('go','publish')
-    if mode=='storage-blocked':
-        p.evaluate("""() => {
-            const original=Storage.prototype.setItem;
-            Storage.prototype.setItem=function(key,value){
-                if(key.startsWith('showdown.backstage.publication.'))throw Error('Synthetic storage denied');
-                return original.call(this,key,value);
-            };
-        }""")
+    if preflight:
+        status=p.locator('#publicationStorageStatus')
+        review=p.locator('[data-act=selectProfiles]')
+        retry=p.locator('[data-act=retryPublicationStorage]')
+        if fault in ('late','marker'):
+            act('selectProfiles')
+            p.check(f'[name=profileArtist][value="{draft["artists"][0]["id"]}"]')
+            if fault=='marker':
+                raw=json.dumps({'version':saved['version'],'before':old_public['revision']},separators=(',',':'))
+                p.evaluate('([key,value])=>sessionStorage.setItem(key,value)',[receipt_key,raw])
+                act('reviewSelectedProfiles')
+                expect(p.locator('#dlgtitle')).to_have_text('Check publication')
+                assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
+                assert not any(a in ('publishProfiles','publish') for a in calls)
+                assert api('load')==saved
+                assert not errors, errors
+                print('PASS',mode,width,owner,'late receipt opens read-only recovery',flush=True)
+                ctx.close()
+                return
+            p.evaluate("window.__storageFault='write'")
+            act('reviewSelectedProfiles')
+            expect(p.locator('#modalmsg')).to_contain_text('No publication was sent')
+            expect(p.locator('#dlgtitle')).to_have_text('Select artist profile updates')
+            act('close')
+        expect(status).to_be_visible()
+        expect(status).to_contain_text('Publishing is paused')
+        expect(review).to_be_disabled()
+        # Stage/preview and read-only public checks remain available.
+        expect(p.locator('#verifyFeeds')).to_be_enabled()
+        act('stage','hidden')
+        expect(p.locator('[data-act=confirmRelease]')).to_be_disabled()
+        expect(p.locator('[name=notice]')).to_be_editable()
+        p.fill('[name=notice]','Synthetic new private draft')
+        expect(p.locator('#releaseCheck [data-act=save]')).to_be_enabled()
+        p.evaluate("window.__storageFault='none'")
+        expect(retry).to_be_visible()
+        retry.click()
+        expect(status).to_be_hidden()
+        expect(review).to_be_enabled()
+        assert not any(a in ('publishProfiles','publish','sessionStatus') for a in calls),calls
+        assert calls.count('login')==1 and calls.count('verify')==1
+        assert api('load')==saved
+        assert p.evaluate('sessionStorage.length===0 && localStorage.length===0')
+        assert not errors,errors
+        print('PASS',mode,width,owner,'storage gate, private editing, explicit retry, no publication',flush=True)
+        ctx.close()
+        return
     if mode in ('withdraw','reload-withdraw'):
         act('stage','hidden')
         act('confirmRelease')
@@ -184,6 +247,14 @@ def exercise(browser, site, mode, width, owner, resume=""):
             box=p.locator(f'[name={key}]')
             if box.count():
                 box.check()
+        if mode=='storage-blocked':
+            p.evaluate("""() => {
+            const original=Storage.prototype.setItem;
+            Storage.prototype.setItem=function(key,value){
+                if(key.startsWith('showdown.backstage.publication.v1.'))throw Error('Synthetic storage denied');
+                return original.call(this,key,value);
+            };
+        }""")
         act('publishSelectedProfiles')
     if mode in ('storage-blocked','rejected','success'):
         if mode=='storage-blocked':
@@ -384,8 +455,18 @@ if __name__ == '__main__':
         ('reload-withdraw',768,'joel','normal'),
         ('reload-withdraw',320,'dene','normal'),
     ]
+    cases += [
+        ('storage-preflight-read',320,'dene',''),
+        ('storage-preflight-read',1440,'joel',''),
+        ('storage-preflight-write',390,'joel',''),
+        ('storage-preflight-remove',768,'dene',''),
+        ('storage-preflight-silent-write',1440,'dene',''),
+        ('storage-preflight-silent-remove',390,'dene',''),
+        ('storage-preflight-late',768,'joel',''),
+        ('storage-preflight-marker',320,'joel',''),
+    ]
     for mode,width,owner,resume in cases:
-        if len(sys.argv)>1 and (('verify-resume' if resume else mode) not in sys.argv[1:]): continue
+        if len(sys.argv)>1 and ('verify-resume' if resume else 'storage-preflight' if mode.startswith('storage-preflight-') else mode) not in sys.argv[1:]: continue
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=str(sock.getsockname()[1])
