@@ -374,10 +374,12 @@ function sameDraftValue(a,b){
  const keys=Object.keys(a);
  return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameDraftValue(a[k],b[k]));
 }
-function saveSnapshot(next,base){
- checkOwnerSnapshot(next);
- if(next.actor!==base.actor||next.version<base.version||next.published.revision<base.published.revision)
-  throw Error('Unexpected draft response.');
+// The successful transport response to a write is only a candidate receipt.
+// A contradictory actor in a 200 is not proof that the server rejected the
+// operation; keep the receipt unresolved. A read instead uses the normal
+// owner-change recovery and complete saved-workspace validation directly.
+function checkMutationSnapshot(next,base){
+ try{checkWorkspaceRead(next,base)}catch{throw Error('Unexpected Backstage receipt.')}
 }
 function uncertainSave(){
  modal('Check draft save',
@@ -397,7 +399,7 @@ async function checkDraftSave(){
  try{
   next=await api('load');
   if(!active())return;
-  saveSnapshot(next,base);
+  checkWorkspaceRead(next,base);
  }catch(ex){
   if(!active())return;
   if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
@@ -427,12 +429,13 @@ async function save(){
  let next;
  try{
   next=await api('save',{version:state.version,draft:clean});
-  saveSnapshot(next,state);
+  checkMutationSnapshot(next,state);
   if(next.version!==state.version+1||!sameDraftValue(next.draft,clean)||
-     next.published.revision!==state.published.revision)return uncertainSave();
+     !sameDraftValue(next.published,state.published))return uncertainSave();
  }catch(ex){
-  // Preserve explicit application errors, including version and permission failures.
-  if(ex.structured||ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+  // Only a definite client/application rejection is safe to report as a
+  // failed save. A structured 5xx may be returned after the write committed.
+  if((ex.structured&&ex.status>=400&&ex.status<500)||ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
   return uncertainSave();
  }
  update(next);finish();notice('Draft saved. Public release unchanged.');
@@ -1122,13 +1125,10 @@ async function sheet(){
   const next=await api('load');
   if(!crewSheetCurrent(plan))return;
   if(next.actor&&next.actor!==plan.actor)throw Object.assign(Error('The signed-in owner changed.'),{code:'OWNER_CHANGED'});
-  saveSnapshot(next,base);
+  checkWorkspaceRead(next,base);
   if(next.version!==plan.version){
    plan.freshness='Saved draft '+next.version+' is newer. This tab still has draft '+plan.version+'.';
    plan.warnings.unshift('Another organiser saved a newer version. Compare the drafts before relying on this copy.');
-  }else if(!sameDraftValue(sanitise(next.draft),sanitise(base.draft))){
-   plan.freshness='Saved draft differs from this version. Refresh or compare before relying on it.';
-   plan.warnings.unshift('The stored draft did not match this tab’s saved baseline.');
   }else plan.freshness='Saved draft '+plan.version+' checked '+when(Date.now())+' Melbourne time.';
  }catch(ex){
   if(!crewSheetCurrent(plan))return;
@@ -1418,7 +1418,7 @@ async function checkPublication(){
  try{
   const next=await api('load');
   if(!active())return;
-  saveSnapshot(next,base);
+  checkWorkspaceRead(next,base);
   if(next.actor!==pending.actor||(pending.version!==null&&next.version<pending.version)||(pending.before!==null&&next.published.revision<pending.before))
    throw Error('Unexpected saved release.');
   status.textContent='Checking public guest and poster feeds…';
@@ -1431,7 +1431,7 @@ async function checkPublication(){
   // An owner may change the draft, publish, or withdraw during these reads.
   const latest=await api('load');
   if(!active())return;
-  saveSnapshot(latest,next);
+  checkWorkspaceRead(latest,next);
   if(!sameDraftValue(next,latest)){
    status.textContent='The saved workspace changed during verification. Check again.';
    return;
@@ -1464,7 +1464,7 @@ async function published(action,data,next){
  let result;
  try{
   result=await api(action,{version:base.version,...data});
-  saveSnapshot(result,base);
+  checkMutationSnapshot(result,base);
   if(result.version!==base.version+1||!samePublication(result.published,next)||!sameDraftValue(result.draft,base.draft))
    throw Error('Unconfirmed release response.');
  }catch(ex){
