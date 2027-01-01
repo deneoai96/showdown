@@ -24,7 +24,7 @@ if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 let releaseApproval=null,replyReview=null,profileSelection=null;
-let replyChecking=false,replyApplying=false;
+let replyChecking=false,replyApplying=false,pendingReply=null;
 let pendingPublication=null,publicationSending=false,publicationStorageBlocked=false;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
@@ -113,7 +113,7 @@ async function api(action,fields={},allowOwnerChange=false,signal=AbortSignal.ti
 }
 function gate(second=false,code=''){
  artwork.subject='';artwork.height=1920;
- state=null;d=null;pendingPublication=null;publicationStorageBlocked=false;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
+ state=null;d=null;pendingPublication=null;pendingReply=null;publicationStorageBlocked=false;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
  root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
  (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
@@ -249,7 +249,7 @@ function update(x){
  const nextDraft=structuredClone(x.draft);
  if(state&&state.actor!==x.actor)resetPortraitReads();
  if(pendingPublication&&pendingPublication.actor!==x.actor)pendingPublication=null;
- state=x;d=nextDraft;dirty=false;editing=false;picture='';delete state.secret;
+ state=x;d=nextDraft;pendingReply=null;dirty=false;editing=false;picture='';delete state.secret;
 }
 async function load(allowOwnerChange=false,expectedActor=''){
  const next=await api('load',expectedActor?{expectedOwner:expectedActor}:{},allowOwnerChange);
@@ -357,7 +357,7 @@ async function openOwnerWorkspace(retrying=false,expectedActor=''){
   if(retrying)retry.focus({preventScroll:true});else $('#ownerLoadTitle').focus({preventScroll:true});
  }finally{ownerLoading=false;if(button.isConnected)button.disabled=false;if(restart?.isConnected)restart.disabled=false}
 }
-async function write(action,data={}){
+async function write(action,data={},expectedDraft=state.draft){
  const base=state;
  const result=await api(action,{version:base.version,...data});
  // A 200 response can still be incomplete after a committed mutation.
@@ -365,11 +365,13 @@ async function write(action,data={}){
  // partial workspace. Refresh saved state before making another choice.
  try{
   checkWorkspaceRead(result,base);
-  if(result.version!==base.version+1||!sameDraftValue(result.published,base.published)||
+  if(result.version!==base.version+1||!sameDraftValue(result.draft,expectedDraft)||!sameDraftValue(result.published,base.published)||
      (action==='invite'&&(typeof result.secret!=='string'||!/^[a-f0-9]{64}$/.test(result.secret)||!result.invites.some(i=>i.artist===data.artist)))||
      (action!=='invite'&&result.invites.some(i=>i.artist===data.artist)))throw Error();
  }catch(ex){
-  if(ex.code==='OWNER_CHANGED')throw ex;
+  // A contradictory owner in a successful accept response is not proof
+  // that the request was rejected. Confirm it using an owner-bound read.
+  if(ex.code==='OWNER_CHANGED'&&action!=='accept')throw ex;
   throw Error('Could not confirm the change. Your current view is unchanged. Refresh the saved workspace before trying again.');
  }
  const secret=result.secret;update(result);return secret;
@@ -2420,6 +2422,8 @@ function replyRow(row){
 }
 function showArtistReply(){
  cleanOnly();
+ if(pendingReply&&pendingReply.base===state&&pendingReply.artist!==current)
+  throw Error('Check the pending artist reply first, or refresh the saved workspace.');
  const a=byId(current),inv=inviteFor(a);if(!inv?.suggestion)return;
  const plan=artistReplyPlan(inv.baseline,a,inv.suggestion);
  replyReview={artist:current,source:d,version:state.version,plan};
@@ -2431,10 +2435,76 @@ function showArtistReply(){
  '<p id="replyOutcome" role="status"></p><div class="buttons">'+btn('accept','Apply choices privately','main')+btn('close','Cancel')+'</div></form>');
  const form=$('#resolveReply');
  const outcome=()=>{try{const next=plan.apply(replyChoices(form));const reset=['nameOK','profileOK','photoOK'].filter(k=>a[k]&&!next[k]);$('#replyOutcome').textContent=reset.length?'Reapproval needed: '+reset.map(k=>recoveryLabels[k]).join(', ')+'.':'Existing approvals are retained. No new approval is granted.'}catch{$('#replyOutcome').textContent='Choose a version for every conflicting field to see which approvals need review.'}};
- form.onsubmit=e=>e.preventDefault();form.onchange=outcome;outcome();
+ form.onsubmit=e=>e.preventDefault();form.onchange=outcome;
+ if(pendingReply?.base===state&&pendingReply.artist===current)showReplyReceipt(pendingReply);
+ outcome();
  pop.scrollTop=0;$('#dlgtitle').tabIndex=-1;$('#dlgtitle').focus();portraits();
 }
-function replyChoices(form){return Object.fromEntries([...new FormData(form)].map(([key,value])=>[key.slice('reply-'.length),value]))}
+function replyChoices(form){return Object.fromEntries([...form.querySelectorAll('input[type=radio]:checked')].map(el=>[el.name.slice('reply-'.length),el.value]))}
+// Preserve the comparison in memory, including every explicit choice. A
+// failed or contradictory mutation receipt is not permission to replay it.
+function showReplyReceipt(receipt){
+ const form=$('#resolveReply');if(!form||receipt!==pendingReply||receipt.base!==state)return;
+ for(const radio of form.querySelectorAll('input[type=radio]')){
+  const value=receipt.choices[radio.name.slice('reply-'.length)];
+  if(value!==undefined)radio.checked=radio.value===value;
+ }
+ for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
+ form.querySelector('[data-act=accept]').hidden=true;
+ if(!$('#replyReceiptStatus')){
+  form.insertAdjacentHTML('afterbegin','<div id="replyReceipt" class="tile stack tight"><p id="replyReceiptStatus" role="status"></p>'+
+   '<p class="muted">Checking only reads your saved workspace. No reply is sent again automatically.</p>'+
+   '<div class="buttons">'+btn('checkReplyReceipt','Check saved reply','main')+btn('reloadReplyReceipt','Reload saved workspace','','','hidden')+'</div><a href="/admin/" target="_blank" rel="noopener" id="replyReceiptSignIn" hidden>Open Backstage in another tab</a></div>');
+ }
+ $('#replyReceiptStatus').textContent='Could not confirm the private change. Your review choices are still here. Check the saved reply before applying again.';
+ $('#replyReceipt [data-act=checkReplyReceipt]').focus();
+}
+async function checkReplyReceipt(reload=false){
+ const receipt=pendingReply,form=$('#resolveReply'),status=$('#replyReceiptStatus');
+ if(!receipt||receipt.base!==state||!status||!form||!pop.open)return;
+ const active=()=>pop.open&&form.isConnected&&pendingReply===receipt&&state===receipt.base;
+ const reloadButton=$('[data-act=reloadReplyReceipt]');
+ if(reload&&reloadButton.hidden)return;
+ status.textContent='Checking the saved reply...';$('#modalmsg').textContent='';
+ replyChecking=true;
+ let latest;
+ try{
+  latest=await api('load');if(!active())return;
+  checkWorkspaceRead(latest,receipt.observed||receipt.base);
+ }catch(ex){
+  if(!active())return;
+  const ownerLost=ex.status===401||ex.code==='OWNER_CHANGED';
+  $('#replyReceiptSignIn').hidden=!ownerLost;
+  status.textContent=ownerLost?
+   'Could not check the saved reply. Restore the original owner sign-in in another tab, then check again.':
+   'Could not check the saved reply. Your review choices are still here. Try again.';
+  return;
+ }finally{replyChecking=false}
+ receipt.observed=latest;$('#replyReceiptSignIn').hidden=true;
+ const {base,artist,expected,invite}=receipt;
+ const remaining=latest.invites.find(i=>i.artist===artist);
+ const confirmed=latest.version===base.version+1&&!remaining&&
+  sameDraftValue(latest.draft,expected)&&sameDraftValue(latest.published,base.published);
+ if(confirmed||reload){
+  update(latest);stage=latest.published.stage==='hidden'?'lineup':latest.published.stage;
+  groups=[...(latest.published.releasedRounds||allGroups)];
+  pop.close();render();await edit(artist);
+  notice(confirmed?'Artist reply confirmed in the saved draft. No second write was sent.':
+   'Loaded the saved workspace. Review its current details before taking another action.');
+  return;
+ }
+ if(latest.version===base.version&&sameDraftValue(remaining,invite)){
+  // No matching change was confirmed, but the original pending reply is
+  // still available. A deliberate retry retains the original version guard.
+  pendingReply=null;$('#replyReceipt').remove();
+  for(const field of form.querySelectorAll('fieldset'))field.disabled=false;
+  const apply=form.querySelector('[data-act=accept]');apply.hidden=false;apply.focus();
+  notice('The saved reply is still pending. Review your choices and apply only when ready.');
+  return;
+ }
+ status.textContent='A newer or different saved workspace is available. This check cannot confirm your reviewed choices. Reload it and review before making another change.';
+ reloadButton.hidden=false;
+}
 async function applyArtistReply(){
  cleanOnly();const form=$('#resolveReply'),reviewing=replyReview;
  const active=()=>form?.isConnected&&pop.open&&replyReview===reviewing;
@@ -2443,6 +2513,7 @@ async function applyArtistReply(){
   if(!active()||!reviewing||reviewing.artist!==current||reviewing.version!==state.version||reviewing.source!==d)throw Error('Reload the artist reply before applying changes.');
  };
  guard();
+ if(pendingReply?.base===state){showReplyReceipt(pendingReply);return}
  if(!form.reportValidity())return;
  const choices=replyChoices(form),next=reviewing.plan.apply(choices),a=byId(current);
  // Only a newly adopted nonempty image needs review. Keeping an existing photo,
@@ -2466,9 +2537,18 @@ async function applyArtistReply(){
  }
  // Cancellation is only possible during the read-only preflight. Once the
  // acceptance is sent, do not imply that closing the dialog cancels the write.
- guard();replyApplying=true;form.inert=true;
- try{await write('accept',{artist:current,replyChoices:choices})}finally{form.inert=false;replyApplying=false}
- pop.close();await edit(current);notice('Artist reply reviewed. Public release unchanged.');
+ guard();
+ const base=state,artist=current,invite=inviteFor(a);
+ const expected=sanitise({...base.draft,artists:base.draft.artists.map(row=>row.id===artist?next:row)});
+ replyApplying=true;form.inert=true;
+ try{await write('accept',{artist,replyChoices:choices},expected)}
+ catch(ex){
+  if((ex.structured&&ex.status>=400&&ex.status<500)||ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+  // Only a definite server rejection permits the ordinary failure path.
+  pendingReply={base,artist,expected,invite,choices};
+  form.inert=false;showReplyReceipt(pendingReply);return;
+ }finally{form.inert=false;replyApplying=false}
+ pop.close();render();await edit(artist);notice('Artist reply reviewed. Public release unchanged.');
 }
 function sessionDialog(ex){
  resetPortraitReads();backupRecovery=null;
@@ -2607,6 +2687,8 @@ async function action(key,v){
  case 'copy':try{await navigator.clipboard.writeText(linkValue);notice('Copied')}catch{$('#privateLink').select();notice('Select Copy to save this link.')}return;
  case 'suggestion':showArtistReply();return;
  case 'accept':await applyArtistReply();return;
+ case 'checkReplyReceipt':await checkReplyReceipt();return;
+ case 'reloadReplyReceipt':await checkReplyReceipt(true);return;
  case 'revoke':
   cleanOnly();if(!confirm('Close this link and discard any pending reply?'))return;
   await write(key,{artist:current});pop.close();await edit(current);return;
