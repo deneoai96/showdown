@@ -915,9 +915,11 @@ async function edit(id,source){
 async function guestForm(){
  const r=await api('artistRead',{token:review});
  if(!r?.profile||![...Object.keys(fields),'photo'].every(k=>typeof r.profile[k]==='string')||
-    typeof r.jpeg!=='string'||(r.profile.photo&&!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(r.jpeg))||
-    (!r.profile.photo&&r.jpeg))throw Error('Incomplete artist card.');
+    typeof r.jpeg!=='string'||(!r.profile.photo&&r.jpeg))throw Error('Incomplete artist card.');
  const card=profile(r.profile);
+ // Never let an artist approve a card depicting another person or a broken image.
+ // Verify the complete baseline before making the editable form available.
+ if(card.photo)await verifyPortrait(card.photo,r.jpeg);
  root.innerHTML='<main style="max-width:1100px;margin:auto;padding-top:34px">'+crest+'<h1 id="artistCardTitle" tabindex="-1" class="mt">Your artist card</h1><p class="lead mb">Check your Melbourne details and add a spotlight photo. The organisers review your submission before it goes public.</p>'+profileForm(card,true)+'</main>';
  await bindProfile(card,r.jpeg);
 }

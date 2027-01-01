@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 # Never glob executables in tools/qa. live-browser.py must stay a separate opt-in.
 CHECKS = """
-activity-filters activity admin-bundle artist-link-retry artist-reply-merge
+activity-filters activity admin-bundle artist-link-retry artist-portrait-integrity artist-reply-merge
 artist-review-flow artist-unsent backup-recovery browser bulk-selection bulk
 calendar checkout draft-recovery draft-save-recovery editor-inflight feed-revision fit-review
 live-browser-test owner-request-recovery owner-startup-retry owner-verified-binding owner-verify-recovery
