@@ -116,13 +116,20 @@ try:
             clean()
             print('PASS replacing a local portrait requires new permissions without upload')
 
-            # A failed save has already copied the form into the local draft.
-            # Reverting the form before retry must not send the failed edit.
+            # A structured 503 is unconfirmed, even when the request did
+            # not commit. Read the saved draft before retrying, and check
+            # that reverting the form never sends the failed edit.
             page.fill('[name=city]', 'Failed edit')
             page.route('**/api/backstage', lambda route: route.fulfill(
                 status=503, json={'error': 'Fixture save failed'}), times=1)
             click('save')
-            page.get_by_text('Fixture save failed').wait_for()
+            page.wait_for_selector('#saveCheckStatus')
+            assert page.locator('#dlgtitle').text_content() == 'Check draft save'
+            assert page.locator('[name=city]').input_value() == 'Failed edit'
+            click('checkSave')
+            page.get_by_text('The saved version has not advanced', exact=False).wait_for()
+            assert writes == ['save'] and post('load')['version'] == 1
+            click('close')
             page.fill('[name=city]', 'Test')
             click('save')
             page.wait_for_selector('[data-act=refresh]')
