@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {issues,release,sanitise} from '../public/admin/model.js';
+import * as model from '../public/admin/model.js';
+const {issues,release,sanitise}=model;
 
 function fixture(){
  return sanitise({length:15,change:3,reset:5,welcome:8,awards:10,
@@ -107,4 +108,23 @@ test('zero-minute changeovers still forbid all actual overlap pairs, with bounde
  assert.ok(errors.every(e=>e.includes('overlaps by 15 min')));
  expectProblem(errors,/Synthetic 00 → Synthetic 24 overlaps by 15 min/);
  assert.throws(()=>release(d,'times',8),/overlaps/);
+});
+
+test('structured diagnostics preserve release messages and identify precise controls by stable IDs',()=>{
+ const d=fixture();
+ Object.assign(d.artists[0],{name:'Synthetic renamed <literal>',start:2,end:100,nameOK:false});
+ delete d.artists[3].end;
+ Object.assign(d.artists[23],{start:520,end:539});
+ Object.assign(d.artists[24],{start:540,end:541});
+ const before=structuredClone(d), rows=model.issueDetails(d,'times');
+ assert.deepEqual(rows.map(r=>r.message),issues(d,'times'));
+ const find=(kind,id)=>rows.find(r=>r.kind===kind&&r.targets.some(t=>t.id===id));
+ assert.deepEqual(find('overlap','fixture-1').targets,[{id:'fixture-0',field:'end'},{id:'fixture-1',field:'start'}]);
+ assert.deepEqual(find('range','fixture-3').targets,[{id:'fixture-3',field:'end'}]);
+ assert.deepEqual(find('name','fixture-0').targets,[{id:'fixture-0',field:'name'}]);
+ assert.deepEqual(find('welcome','fixture-0').targets,[{id:'fixture-0',field:'start'},{field:'welcome'}]);
+ assert.deepEqual(find('closing','fixture-23').targets,[{id:'fixture-23',field:'end'},{field:'reset'},{field:'awards'}]);
+ assert.deepEqual(d,before);
+ for(const [stage,groups] of [['lineup'],['rounds',[1]],['rounds',[]],['hidden'],['invalid'],['times',[1]]])
+   assert.deepEqual(model.issueDetails(d,stage,groups).map(r=>r.message),issues(d,stage,groups));
 });
