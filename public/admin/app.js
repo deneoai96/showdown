@@ -1,6 +1,6 @@
 import {planRestore,planProfileRestore,restoreReviewBlocks} from './restore.js';
 import {planRound,planFit} from './round-plan.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt} from './release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt,probePublicationStorage} from './release-review.js';
 import {trackPermissions} from './permissions.js';
 import {bulkPlan,bulkRowReview} from './bulk.js';
 import {draftPlan,backupDraftPlan} from './recovery.js';
@@ -24,7 +24,7 @@ if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 let releaseApproval=null,replyReview=null,profileSelection=null;
-let pendingPublication=null,publicationSending=false;
+let pendingPublication=null,publicationSending=false,publicationStorageBlocked=false;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
 // Portraits are private owner reads. Bound their concurrency and share an
@@ -104,7 +104,7 @@ async function api(action,fields={},allowOwnerChange=false,signal=AbortSignal.ti
 }
 function gate(second=false,code=''){
  artwork.subject='';artwork.height=1920;
- state=null;d=null;pendingPublication=null;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
+ state=null;d=null;pendingPublication=null;publicationStorageBlocked=false;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
  root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
  (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
@@ -1324,13 +1324,40 @@ async function checkFeeds(saved=false,recoveryMessage=''){
   if(active()){result.dataset.result='warning';result.className='warn';result.textContent=prefix+'Public check could not complete. Check again.'}
  }finally{if(active())button.disabled=false}
 }
+const publicationStorageError='This browser cannot keep a publication receipt. No publication was sent. Allow session storage and review again.';
+function checkPublicationStorage(){
+ if(pendingPublication){publicationStorageBlocked=false;return}
+ try{
+  pendingPublication=readPublicationReceipt(window.sessionStorage,state.actor);
+  if(!pendingPublication)probePublicationStorage(window.sessionStorage);
+  publicationStorageBlocked=false;
+ }catch{publicationStorageBlocked=true}
+}
+function syncPublicationStorageUI(){
+ const status=$('#publicationStorageStatus');
+ if(!status)return;
+ status.hidden=!publicationStorageBlocked;
+ for(const b of all('#view [data-act=selectProfiles],#view [data-act=confirmRelease]')){
+  b.disabled=publicationStorageBlocked;
+  if(publicationStorageBlocked)b.setAttribute('aria-describedby','publicationStorageMessage');
+  else b.removeAttribute('aria-describedby');
+ }
+}
+function publicationReviewReady(){
+ checkPublicationStorage();syncPublicationStorageUI();
+ if(pendingPublication){publicationRecovery();return false}
+ if(publicationStorageBlocked)throw Error(publicationStorageError);
+ return true;
+}
 function publish(){
+ checkPublicationStorage();
  const live=state.published;
  $('#view').innerHTML=heading('Publisher','Review the exact fields guests will see. Selecting an earlier stage hides anything from the later stages.')+
  '<div class="card stack"><div class="row"><div><span class="eyebrow">Currently public · revision '+live.revision+'</span><h2>'+esc(stageTitle(live))+'</h2></div><a class="btn" href="/lineup/" target="_blank" rel="noopener">Guest page <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a></div>'+
  '<div class="feed-check"><p id="feedResult" role="status" aria-live="polite">Compare the saved public revision with both feeds and verify released portraits.</p>'+
  '<button id="verifyFeeds" type="button">Check public release</button></div>'+
  (pendingPublication?'<section id="pendingPublication" class="tile stack tight"><p class="warn">A publication receipt needs checking in this tab. Check the saved release and public feeds before another publication.</p>'+btn('openPublicationCheck','Check publication','main')+'</section>':'')+
+ '<section id="publicationStorageStatus" class="tile stack tight"'+(publicationStorageBlocked?'':' hidden')+'><p id="publicationStorageMessage" class="warn" role="status">Publishing is paused. This browser cannot keep a publication receipt. Private draft editing and public checks still work. Allow session storage, then check again.</p>'+btn('retryPublicationStorage','Check browser storage','main')+'</section>'+
  '<details id="portraitIssues" class="link-details" hidden><summary>Portrait checks needing attention</summary><ul></ul></details>'+
  (live.stage==='hidden'?'':'<section class="tile stack tight"><h3>Artist profile updates</h3><p class="muted">Release selected approved artist cards without changing the public schedule, announcement, names or other artists.</p>'+btn('selectProfiles','Review selected profile updates','main')+'</section>')+
  input('Public announcement · leave blank to remove','notice',d.notice,'maxlength="280"')+
@@ -1364,7 +1391,7 @@ function publicationCheck(){
  reviewLinks(linkReview(state.published,next))+
  reviewProfilesForRelease(profileReview(state.published,next))+
  (changes.length?'<details class="mt"><summary>Compare with public version</summary><p class="mt">'+changes.map(esc).join('<br>')+'</p></details>':'');
- mountProfileReview(out);
+ mountProfileReview(out);syncPublicationStorageUI();
  // An announcement edit changes neither the artist projection nor its photos.
  // Keep any expanded cards, image reads, focus and scroll position intact.
  const key=JSON.stringify([next.stage,next.artists]);
@@ -1450,14 +1477,14 @@ async function checkPublication(){
  }
 }
 async function published(action,data,next){
- if(pendingPublication){publicationRecovery();return}
+ if(!publicationReviewReady())return;
  const base=state;
  // Write the smallest possible marker before dispatch. A reload can happen
  // before fetch even returns; neither a catch handler nor an unload hook is
  // sufficient. If the browser cannot retain it, do not send a publication.
  let existing;
  try{existing=beginPublicationReceipt(window.sessionStorage,base.actor,base.version,base.published.revision)}
- catch{throw Error('This browser cannot keep a publication receipt. No publication was sent. Allow session storage and review again.')}
+ catch{publicationStorageBlocked=true;syncPublicationStorageUI();throw Error(publicationStorageError)}
  if(existing){pendingPublication=existing;publicationRecovery();return}
  pendingPublication={actor:base.actor,version:base.version,before:base.published.revision,expected:next};
  publicationSending=true;
@@ -2467,14 +2494,21 @@ async function action(key,v){
  case 'stage':stage=v;publish();return;
  case 'openPublicationCheck':publicationRecovery();return;
  case 'checkPublication':await checkPublication();return;
- case 'selectProfiles':if(pendingPublication){publicationRecovery();return}profileReleasePicker();return;
+ case 'retryPublicationStorage':{
+  checkPublicationStorage();syncPublicationStorageUI();
+  if(pendingPublication){publicationRecovery();return}
+  if(publicationStorageBlocked){$('#publicationStorageMessage').textContent='Publishing is paused. Session storage is still unavailable. Allow session storage, then check again.';return}
+  const next=all('#view [data-act=selectProfiles],#view [data-act=confirmRelease]').find(b=>!b.disabled)||$('#verifyFeeds');
+  next?.focus({preventScroll:true});return;
+ }
+ case 'selectProfiles':if(!publicationReviewReady())return;profileReleasePicker();return;
  case 'profileSelectAll':case 'profileSelectNone':
   all('#selectedProfiles [name=profileArtist]').forEach(el=>{el.checked=key==='profileSelectAll'});profileSelectionChanged();return;
- case 'reviewSelectedProfiles':reviewSelectedProfileRelease();return;
- case 'profileSelectBack':profileReleasePicker(true);return;
+ case 'reviewSelectedProfiles':if(!publicationReviewReady())return;reviewSelectedProfileRelease();return;
+ case 'profileSelectBack':if(!publicationReviewReady())return;profileReleasePicker(true);return;
  case 'publishSelectedProfiles':await publishSelectedProfileRelease();return;
  case 'confirmRelease':{
-  if(pendingPublication){publicationRecovery();return}
+  if(!publicationReviewReady())return;
   cleanOnly();
   const next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection());
   const changes=diff(next,state.published);
@@ -2554,6 +2588,7 @@ document.addEventListener('click',async e=>{
   }else err(ex)
  }finally{
   busy=false;actionTrigger=null;b.disabled=false;
+  if(page==='publish'&&publicationStorageBlocked)syncPublicationStorageUI();
   if(key==='sheet'&&!pop.open&&b.isConnected)b.focus({preventScroll:true});
   if((transition||key==='submitArtist')&&card?.isConnected&&b.isConnected&&!pop.open&&document.activeElement===document.body)
    b.focus({preventScroll:true});

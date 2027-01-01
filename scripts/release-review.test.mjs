@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {release,sanitise} from '../public/admin/model.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,expectedPoster,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt} from '../public/admin/release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,expectedPoster,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt,probePublicationStorage} from '../public/admin/release-review.js';
 
 function fixture(){
  return sanitise({notice:'',change:3,reset:10,welcome:10,awards:20,length:15,
@@ -262,4 +262,22 @@ test('corrupt receipt needs a read-only check and unavailable storage refuses a 
  beginPublicationReceipt(storage,'Dene',11,7);
  assert.throws(()=>clearPublicationReceipt({...storage,removeItem(){}},'Dene'),/not be cleared/);
  assert.equal(readPublicationReceipt(storage,'Dene').before,7);
+});
+
+test('publication storage probe verifies read, write and removal without touching receipts',()=>{
+ const key='showdown.backstage.publication.probe.v1',storage=receiptStorage();
+ beginPublicationReceipt(storage,'Dene',11,7);
+ beginPublicationReceipt(storage,'Joel',12,8);
+ const original=[...storage.data];
+ probePublicationStorage(storage);
+ assert.deepEqual([...storage.data],original);
+ assert.throws(()=>probePublicationStorage({...storage,getItem(){throw Error('denied')}}),/denied/);
+ assert.throws(()=>probePublicationStorage({...storage,setItem(){throw Error('denied')}}),/denied/);
+ assert.throws(()=>probePublicationStorage({...storage,removeItem(){throw Error('denied')}}),/denied/);
+ assert.throws(()=>probePublicationStorage({...storage,setItem(){}}),/not retained/);
+ assert.throws(()=>probePublicationStorage({...storage,removeItem(){}}),/not be cleared/);
+ assert.equal(storage.getItem(key),'1');
+ assert.throws(()=>probePublicationStorage({...storage,setItem(){}}),/not retained/);
+ probePublicationStorage(storage);
+ assert.deepEqual([...storage.data],original);
 });
