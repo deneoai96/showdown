@@ -1,5 +1,6 @@
 """Offline only. Build with node scripts/build.mjs --rehearsal before running."""
 import base64
+import io
 import os
 import re
 import socket
@@ -34,6 +35,130 @@ def synthetic_photo(page, shade):
         return canvas.toDataURL('image/png').split(',')[1];
     }""", shade)
     return {'name': 'fixture.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(data)}
+
+
+def offcentre_photo(page, vertical):
+    data = page.evaluate("""vertical => {
+        const c=document.createElement('canvas');c.width=vertical?112:240;c.height=vertical?280:112;
+        const ctx=c.getContext('2d');
+        ctx.fillStyle=vertical?'#ffffff':'#101010';ctx.fillRect(0,0,c.width,c.height);
+        ctx.fillStyle=vertical?'#101010':'#ffffff';
+        if(vertical)ctx.fillRect(0,168,112,112);else ctx.fillRect(0,0,66,112);
+        return c.toDataURL('image/png').split(',')[1];
+    }""", vertical)
+    return {'name':'off-centre.png','mimeType':'image/png','buffer':base64.b64decode(data)}
+
+
+def portrait_pixel(page):
+    src=page.locator('#portraitSample').get_attribute('src')
+    with Image.open(io.BytesIO(base64.b64decode(src.split(',')[1]))) as img:
+        assert img.size==(112,112),img.size
+        return img.getpixel((56,56))[0]
+
+
+def upload_crop_probe(page, vertical, touch, approval):
+    # Centre-only baseline loses the intended subject on both aspect ratios.
+    page.wait_for_selector('#file:enabled')
+    page.wait_for_selector('#portraitSample[src]')
+    centre=portrait_pixel(page)
+    print('UPLOAD CENTRE', 'vertical' if vertical else 'horizontal', centre,flush=True)
+    assert (centre>200 if vertical else centre<35),centre
+    credit=page.locator('[name=credit]')
+    credit.fill('Organiser fixture' if vertical else 'Artist fixture')
+    page.check('[name='+approval+']')
+    if vertical: page.check('[name=profileOK]')
+    original=page.locator('#portraitSample').get_attribute('src')
+    opener=page.get_by_role('button',name='Adjust framing')
+    expect(opener).to_be_visible()
+    dialog=page.get_by_role('dialog',name='Adjust portrait framing')
+    slider=dialog.get_by_role('slider')
+    apply=dialog.get_by_role('button',name='Use this crop')
+    # Simulate a delayed local decode, close, reopen and complete the obsolete
+    # bitmap. Its resource is released without changing the new preview.
+    page.evaluate("""()=>{
+      const decode=window.createImageBitmap;
+      window.cropFixture={decode};
+      window.createImageBitmap=async(...args)=>{
+        const bitmap=await decode.apply(window,args);
+        cropFixture.bitmap=bitmap;
+        return new Promise(resolve=>{cropFixture.release=()=>resolve(bitmap)});
+      };
+    }""")
+    opener.click()
+    page.wait_for_function('()=>!!window.cropFixture?.release')
+    expect(apply).to_be_disabled()
+    dialog.get_by_role('button',name='Cancel').click()
+    expect(dialog).to_have_count(0)
+    page.evaluate('()=>{window.createImageBitmap=cropFixture.decode}')
+    opener.click();expect(apply).to_be_enabled()
+    page.evaluate('cropFixture.release()')
+    page.wait_for_function('()=>cropFixture.bitmap.width===0')
+    expect(dialog).to_be_visible()
+    expect(slider).to_be_focused()
+    dialog.get_by_role('button',name='Cancel').click();expect(dialog).to_have_count(0)
+    # A corrupted/revoked local source cannot replace the selected JPEG.
+    page.evaluate("()=>{window.createImageBitmap=()=>Promise.reject(Error('Synthetic decode failure'))}")
+    opener.click()
+    expect(dialog.get_by_role('status')).to_have_text('Synthetic decode failure')
+    expect(apply).to_be_disabled()
+    dialog.get_by_role('button',name='Cancel').click();expect(dialog).to_have_count(0)
+    page.evaluate('()=>{window.createImageBitmap=cropFixture.decode; delete window.cropFixture}')
+    expect(page.locator('#portraitSample')).to_have_attribute('src',original)
+    expect(page.locator('[name='+approval+']')).to_be_checked()
+    original_size=page.viewport_size
+    page.set_viewport_size({'width':320 if touch else 1440,'height':568 if touch else 900})
+    opener.click()
+    expect(apply).to_be_enabled()
+    expect(slider).to_be_focused()
+    expect(slider).to_have_accessible_name('Top to bottom' if vertical else 'Left to right')
+    slider.evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+    assert slider.bounding_box()['height']>=44
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    geometry=dialog.evaluate("d=>{const c=d.querySelector('canvas').getBoundingClientRect(),r=d.querySelector('input').getBoundingClientRect();return {center:(c.top+c.bottom)/2,height:innerHeight,slider:r.height,scroll:d.scrollWidth,client:d.clientWidth}}")
+    print('UPLOAD GEOMETRY',geometry,flush=True)
+    assert 0<=geometry['center']<=geometry['height'] and geometry['scroll']<=geometry['client']+1,geometry
+    def move():
+        if touch:
+            box=slider.bounding_box()
+            page.touchscreen.tap(box['x']+box['width']-4 if vertical else box['x']+4,box['y']+box['height']/2)
+        else:
+            slider.focus();page.keyboard.press('End' if vertical else 'Home')
+        expect(apply).to_be_enabled()
+        assert slider.input_value()==('100' if vertical else '0')
+        pixel=dialog.locator('canvas').evaluate("c=>c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data[0]")
+        assert (pixel<35 if vertical else pixel>200),pixel
+    move()
+    # Cancel selection or Escape must preserve the old JPEG, permissions and credit.
+    if touch: dialog.get_by_role('button',name='Cancel').click()
+    else: page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    expect(opener).to_be_focused()
+    expect(page.locator('#portraitSample')).to_have_attribute('src',original)
+    expect(page.locator('[name='+approval+']')).to_be_checked()
+    if vertical: expect(page.locator('[name=profileOK]')).to_be_checked()
+    opener.click();expect(apply).to_be_enabled()
+    move();apply.click()
+    expect(dialog).to_have_count(0)
+    expect(opener).to_be_focused()
+    actual=portrait_pixel(page)
+    assert (actual<35 if vertical else actual>200),actual
+    expect(page.locator('[name='+approval+']')).not_to_be_checked()
+    if vertical: expect(page.locator('[name=profileOK]')).not_to_be_checked()
+    expect(credit).to_have_value('Organiser fixture' if vertical else 'Artist fixture')
+    # Confirming the identical framing is a no-op, not a second consent reset.
+    page.check('[name='+approval+']')
+    if vertical:page.check('[name=profileOK]')
+    opener.click();expect(apply).to_be_enabled()
+    expect(slider).to_have_value('100' if vertical else '0')
+    apply.click();expect(dialog).to_have_count(0)
+    expect(page.locator('[name='+approval+']')).to_be_checked()
+    if vertical:expect(page.locator('[name=profileOK]')).to_be_checked()
+    # Leave the selected crop requiring deliberate approval for the existing workflow.
+    page.uncheck('[name='+approval+']')
+    if vertical:page.uncheck('[name=profileOK]')
+    page.set_viewport_size(original_size)
+    print('PASS upload framing', 'vertical' if vertical else 'horizontal',centre,actual,'local crop, delayed decode disposal, failure, cancel, consent, credit, no-op',flush=True)
+    return base64.b64decode(page.locator('#portraitSample').get_attribute('src').split(',')[1])
 
 
 def approve_and_save(page):
@@ -304,10 +429,12 @@ def verify(browser, site, owner, touch):
     artist = new_page(390)
     artist.goto(url)
     artist.check('[name=approve]')
-    artist.set_input_files('#file', synthetic_photo(artist, '#ffffff'))
+    artist.set_input_files('#file', offcentre_photo(artist, False))
     artist.wait_for_selector('#artistPreview img')
     expect(artist.locator('[name=approve]')).not_to_be_checked()
-    artist.fill('[name=credit]', 'Artist fixture')
+    before_crop=state();before_feed=feed()
+    chosen_artist=upload_crop_probe(artist,False,touch,'approve')
+    assert state()==before_crop and feed()==before_feed
     artist.check('[name=approve]')
     action(artist, 'submitArtist')
     artist.get_by_text('Details received').wait_for()
@@ -330,6 +457,7 @@ def verify(browser, site, owner, touch):
     assert feed() == initial
     publish(page)
     assert current()['credit'] == 'Artist fixture' and portrait_status(photo) == 200
+    assert page.request.get(site+'/api/portrait?id='+photo).body()==chosen_artist
     before_preview = state()
     live_before_preview = feed()
     preview_recovery(page,studio,photo)
@@ -349,11 +477,13 @@ def verify(browser, site, owner, touch):
     page.set_viewport_size({'width': 390, 'height': 844})
     with page.expect_file_chooser() as chooser:
         page.click('#artUpload')
-    chooser.value.set_files(synthetic_photo(page, '#101010'))
+    chooser.value.set_files(offcentre_photo(page, True))
     page.wait_for_selector('#file:enabled')
     expect(page.locator('[name=photoOK]')).not_to_be_checked()
     assert page.input_value('[name=name]') == record['name']
-    page.fill('[name=credit]', 'Organiser fixture')
+    before_crop=state();before_feed=feed()
+    chosen_admin=upload_crop_probe(page,True,touch,'photoOK')
+    assert state()==before_crop and feed()==before_feed
     approve_and_save(page)
     replacement = draft()['photo']
     assert replacement and replacement != photo and portrait_status(replacement) == 404
@@ -361,6 +491,7 @@ def verify(browser, site, owner, touch):
     assert artwork(page, 'portrait', 'Artist fixture') > 130
     publish(page)
     assert portrait_status(photo) == 404 and portrait_status(replacement) == 200
+    assert page.request.get(site+'/api/portrait?id='+replacement).body()==chosen_admin
     studio()
     assert artwork(page, 'portrait', 'Organiser fixture') < 35
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
