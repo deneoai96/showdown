@@ -181,8 +181,7 @@ async function continueVerifiedSession(actor){
  $('#verifyRecoveryStatus').textContent='Opening the confirmed owner workspace.';
  try{
   const next=await api('load',{expectedOwner:actor});
-  checkOwnerSnapshot(next);
-  if(next.actor!==actor)throw Error('Owner changed');
+  checkWorkspaceRead(next,null,actor);
   page='home';update(next);stage=state.published.stage==='hidden'?'lineup':state.published.stage;
   groups=[...(state.published.releasedRounds||allGroups)];render();
   const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
@@ -236,16 +235,16 @@ function mark(){
  dirty=true;const el=$('#savebar');if(el)el.innerHTML=saveControls();
 }
 function update(x){
+ // Never replace the working state until a complete snapshot and clone exist.
+ checkOwnerSnapshot(x);
+ const nextDraft=structuredClone(x.draft);
  if(state&&state.actor!==x.actor)resetPortraitReads();
  if(pendingPublication&&pendingPublication.actor!==x.actor)pendingPublication=null;
- state=x;d=structuredClone(x.draft);dirty=false;editing=false;picture='';delete state.secret;
+ state=x;d=nextDraft;dirty=false;editing=false;picture='';delete state.secret;
 }
-async function load(allowOwnerChange=false,checkStartup=false,expectedActor=''){
+async function load(allowOwnerChange=false,expectedActor=''){
  const next=await api('load',expectedActor?{expectedOwner:expectedActor}:{},allowOwnerChange);
- if(checkStartup||pendingPublication||!state||state.actor!==next.actor)checkOwnerSnapshot(next);
- if(expectedActor&&next.actor!==expectedActor){
-  const e=Error('Owner changed.');e.code='OWNER_CHANGED';throw e;
- }
+ checkWorkspaceRead(next,allowOwnerChange&&state?.actor!==next.actor?null:state,expectedActor);
  update(next);
  // Only inspect the confirmed owner's marker after the saved workspace loads.
  // Gate/sign-out deliberately do not delete another unresolved receipt.
@@ -263,7 +262,7 @@ function checkOwnerSnapshot(x){
  const draft=sanitise(x.draft),live=x.published,ids=new Set(draft.artists.map(a=>a.id));
  if(!live||live.schema!==1||live.event!=='melbourne-2027'||!Object.hasOwn(options,live.stage)||
     !Number.isSafeInteger(live.revision)||live.revision<x.initialRevision||
-    typeof live.publishedAt!=='string'||!Number.isFinite(Date.parse(live.publishedAt))||
+    typeof live.notice!=='string'||typeof live.publishedAt!=='string'||!Number.isFinite(Date.parse(live.publishedAt))||
     !Array.isArray(live.artists)||live.artists.length!==(live.stage==='hidden'?0:ids.size)||
     new Set(live.artists.map(a=>a?.id)).size!==live.artists.length||
     !live.artists.every(a=>a&&ids.has(a.id)&&typeof a.name==='string')||
@@ -272,6 +271,34 @@ function checkOwnerSnapshot(x){
     live.stage!=='rounds'||!live.releasedRounds.length||
     new Set(live.releasedRounds).size!==live.releasedRounds.length||
     !live.releasedRounds.every(n=>allGroups.includes(n))))invalid();
+}
+// A normal read must retain the same owner and cannot roll a known saved
+// revision backwards or silently alter content under an unchanged version.
+// Invites can expire independently of the draft version, so compare only
+// the saved draft and publication, not the transient review queue.
+function checkWorkspaceRead(next,base,expectedActor=''){
+ const invalid=()=>{throw Error('Could not check the saved workspace. Your current view and edits are unchanged. Try again.')};
+ if(next&&['Dene','Joel'].includes(next.actor)&&(expectedActor||base?.actor)&&next.actor!==(expectedActor||base.actor))
+  throw Object.assign(Error('This tab belongs to a different owner. Sign in as the original owner to resume.'),{code:'OWNER_CHANGED'});
+ try{checkOwnerSnapshot(next)}catch{invalid()}
+ if(base){
+  if(next.initialRevision!==base.initialRevision||next.version<base.version||
+     next.published.revision<base.published.revision||
+     (next.version===base.version&&(next.published.revision!==base.published.revision||
+       !sameDraftValue(next.draft,base.draft)))||
+     (next.published.revision===base.published.revision&&!sameDraftValue(next.published,base.published)))invalid();
+  // Persisted draft fields may legitimately be cleared to an empty string
+  // or false, but should not disappear. Round/time fields alone are optional.
+  // Keep compatibility with sparse older snapshots rather than filling them
+  // in locally, since that could turn missing data into unintended edits.
+  const before=new Map(base.draft.artists.map(a=>[a.id,a]));
+  if(!Object.keys(base.draft).every(k=>Object.hasOwn(next.draft,k))||
+     !next.draft.artists.every(a=>{
+      const old=before.get(a.id);
+      return old&&Object.keys(old).every(k=>['round','start','end'].includes(k)||
+       (Object.hasOwn(a,k)&&typeof a[k]===typeof old[k]));
+     }))invalid();
+ }
 }
 let ownerLoading=false;
 function ownerLoadScreen(expectedActor){
@@ -290,7 +317,7 @@ async function openOwnerWorkspace(retrying=false,expectedActor=''){
  button.disabled=true;if(restart)restart.disabled=true;
  status.textContent='Checking your current sign-in and saved workspace. No new sign-in code is being sent.';
  try{
-  page='home';await load(false,true,expectedActor);
+  page='home';await load(false,expectedActor);
   if(retrying||verified){const title=$('#view h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  }catch(e){
   // Only an explicit application authentication failure opens the OTP gate.
@@ -311,7 +338,20 @@ async function openOwnerWorkspace(retrying=false,expectedActor=''){
  }finally{ownerLoading=false;if(button.isConnected)button.disabled=false;if(restart?.isConnected)restart.disabled=false}
 }
 async function write(action,data={}){
- const result=await api(action,{version:state.version,...data});
+ const base=state;
+ const result=await api(action,{version:base.version,...data});
+ // A 200 response can still be incomplete after a committed mutation.
+ // Do not expose a fabricated link, clear a reply review or adopt a
+ // partial workspace. Refresh saved state before making another choice.
+ try{
+  checkWorkspaceRead(result,base);
+  if(result.version!==base.version+1||!sameDraftValue(result.published,base.published)||
+     (action==='invite'&&(typeof result.secret!=='string'||!/^[a-f0-9]{64}$/.test(result.secret)||!result.invites.some(i=>i.artist===data.artist)))||
+     (action!=='invite'&&result.invites.some(i=>i.artist===data.artist)))throw Error();
+ }catch(ex){
+  if(ex.code==='OWNER_CHANGED')throw ex;
+  throw Error('Could not confirm the change. Your current view is unchanged. Refresh the saved workspace before trying again.');
+ }
  const secret=result.secret;update(result);return secret;
 }
 // A write may have committed even when the browser lost its response.
@@ -2156,7 +2196,8 @@ async function compareDraft(checked){
  const base=state;
  const latest=checked||await api('load');
  if(!pop.open||base!==state)return;
- if(latest.actor!==base.actor||!Number.isSafeInteger(latest.version)||latest.version<=base.version)
+ checkWorkspaceRead(latest,base);
+ if(latest.version<=base.version)
   throw Error('Check the signed-in owner and draft version. Your local edits are still here.');
  const plan=draftPlan(base.draft,d,latest.draft);
  const conflicts=plan.changes.filter(x=>x.kind==='conflict');
@@ -2240,8 +2281,7 @@ function sessionDialog(ex){
 async function resumeSession(){
  const base=state,latest=await api('load');
  if(!pop.open||base!==state)return;
- if(latest.actor!==base.actor||!Number.isSafeInteger(latest.version)||latest.version<base.version)
-  throw Error('Check the signed-in owner and draft version. Your local edits are still here.');
+ checkWorkspaceRead(latest,base);
  // The version guard on save must still compare against the original draft.
  // Do not update the base, close the editor, or upload a local portrait here.
  // If the saved draft advanced, the normal three-way review follows on save.
