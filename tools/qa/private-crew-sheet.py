@@ -55,6 +55,15 @@ def exercise(browser, width, owner, zone):
                 return route.fulfill(json={**state, 'actor': 'Joel' if owner == 'Dene' else 'Dene'})
             if mode == 'changed':
                 return route.fulfill(status=409, json={'error': 'Owner changed', 'code': 'OWNER_CHANGED'})
+            if mode in ('false_public', 'false_draft', 'epoch'):
+                invalid = copy.deepcopy(state)
+                if mode == 'false_public':
+                    invalid['published']['notice'] = 'False same-version public content'
+                elif mode == 'false_draft':
+                    invalid['draft']['artists'][0]['notes'] = 'False saved note'
+                else:
+                    invalid['initialRevision'] -= 1
+                return route.fulfill(json=invalid)
             return route.fulfill(json=state)
         assert request.method == 'GET'
         path = (ROOT / url.path.lstrip('/')).resolve()
@@ -113,6 +122,19 @@ def exercise(browser, width, owner, zone):
         expect(p.locator('#crewSheetReview')).to_contain_text('Saved draft 2 checked')
         expect(p.locator('[data-act=printCrewSheet]')).to_have_text('Print private draft')
         print_copy(False)
+
+        # A complete but contradictory response must not mark the private
+        # running sheet as freshly checked, even if its version matches.
+        for mode in ('false_public', 'false_draft', 'epoch'):
+            open_sheet()
+            expect(p.locator('#crewSheetReview')).to_contain_text('Saved draft could not be checked')
+            expect(p.locator('[data-act=printCrewSheet]')).to_have_text('Print planning copy')
+            expect(p.locator('#crewSheetReview')).not_to_contain_text('False saved note')
+            p.get_by_role('button', name='Close', exact=True).click()
+        mode = 'ok'
+        open_sheet()
+        expect(p.locator('[data-act=printCrewSheet]')).to_have_text('Print private draft')
+        p.get_by_role('button', name='Close', exact=True).click()
 
         # The long first set intersects several subsequent sets; the
         # final invalid slot must not hide a closing overrun of a valid one.

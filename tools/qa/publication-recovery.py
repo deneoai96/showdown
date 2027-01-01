@@ -16,7 +16,7 @@ def exercise(browser, site, mode, width, owner):
     other = 'Joel' if owner == 'dene' else 'Dene'
     receipt_key = 'showdown.backstage.publication.v1.'+actor
     reloaded = mode.startswith('reload-')
-    dropped = mode in ('dropped','reload-dropped','reload-held')
+    dropped = mode in ('dropped','reload-dropped','reload-held','read-false-draft','read-false-public')
     p.on('pageerror', lambda e: errors.append(str(e)))
 
     def api(action, **fields):
@@ -40,7 +40,7 @@ def exercise(browser, site, mode, width, owner):
                     raise AssertionError('Publication was sent despite unavailable receipt storage')
                 if mode=='rejected':
                     return r.fulfill(status=409,json={'error':'Synthetic changed draft'})
-                if mode in ('dropped','reload-dropped'):
+                if mode in ('dropped','reload-dropped','read-false-draft','read-false-public'):
                     return r.abort('failed')
                 if mode=='reload-inflight-commit':
                     response=r.fetch()
@@ -56,6 +56,10 @@ def exercise(browser, site, mode, width, owner):
                     return r.fulfill(response=response)
                 if mode == 'partial':
                     return r.fulfill(response=response, json={'ok': True})
+                if mode == 'receipt-epoch':
+                    data = response.json()
+                    data['initialRevision'] -= 1
+                    return r.fulfill(response=response, json=data)
                 if mode == 'different':
                     data = response.json()
                     data['published']['notice'] = 'Synthetic wrong reply'
@@ -74,6 +78,16 @@ def exercise(browser, site, mode, width, owner):
                     return
                 if fault == 'expired':
                     return r.fulfill(status=401, json={'error': 'Please sign in.'})
+                if fault in ('false-draft', 'false-public', 'epoch'):
+                    response = r.fetch()
+                    data = response.json()
+                    if fault == 'false-draft':
+                        data['draft']['artists'][5]['notes'] = 'False same-version draft'
+                    elif fault == 'false-public':
+                        data['published']['notice'] = 'False same-version public release'
+                    else:
+                        data['initialRevision'] -= 1
+                    return r.fulfill(response=response, json=data)
         if r.request.url == site+'/lineup.json' and mode in ('feeds','reload-feeds') and not getattr(intercept, 'ready', False):
             return r.fulfill(status=503, json={'error':'Synthetic outage'})
         if (r.request.url == site+'/lineup.json' and mode == 'race'
@@ -234,6 +248,22 @@ def exercise(browser, site, mode, width, owner):
         latest=api('load')
         latest['draft']['artists'][4]['notes']='Separate later edit'
         actual=api('save',version=latest['version'],draft=latest['draft'])
+    if mode in ('read-false-draft', 'read-false-public', 'read-epoch', 'read-late-epoch'):
+        # A contradictory complete success must not be mistaken for an
+        # authoritative read, including the second read after feed verification.
+        fault = {'read-false-draft':'false-draft', 'read-false-public':'false-public',
+                 'read-epoch':'epoch', 'read-late-epoch':'epoch'}[mode]
+        # Two identical fabricated reads used to pass the equality check
+        # when the public feeds still matched the genuine saved revision.
+        repeated = mode in ('read-false-draft', 'read-epoch')
+        faults.extend(['pass', fault] if mode=='read-late-epoch' else [fault, fault] if repeated else [fault])
+        act('checkPublication')
+        expect(p.locator('#releaseRecoveryStatus')).to_contain_text('could not be checked')
+        assert faults == ([fault] if repeated else [])
+        faults.clear()
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)', receipt_key) is not None
+        assert sum(a in ('publishProfiles','publish') for a in calls)==1
+        assert api('load')==actual
     if mode=='retry':
         faults.append('partial')
         act('checkPublication')
@@ -301,7 +331,8 @@ def exercise(browser, site, mode, width, owner):
 
 if __name__ == '__main__':
     modes=('partial','lost','dropped','different','actor','superseded','laterdraft','retry','expired','feeds','held','withdraw','race','cancelcheck',
-           'reload-lost','reload-dropped','reload-held','reload-owner','reload-expired','reload-laterdraft','reload-feeds','storage-blocked','rejected','success','reload-withdraw','reload-inflight-commit')
+           'reload-lost','reload-dropped','reload-held','reload-owner','reload-expired','reload-laterdraft','reload-feeds','storage-blocked','rejected','success','reload-withdraw','reload-inflight-commit',
+           'receipt-epoch','read-false-draft','read-false-public','read-epoch','read-late-epoch')
     for i, mode in enumerate(modes):
         if len(sys.argv)>1 and mode not in sys.argv[1:]: continue
         with socket.socket() as sock:
