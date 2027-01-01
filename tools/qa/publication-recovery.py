@@ -8,13 +8,14 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def exercise(browser, site, mode, width, owner, resume=""):
-    ctx = browser.new_context(viewport={'width': width, 'height': 860}, service_workers='block', reduced_motion='reduce')
+    ctx = browser.new_context(viewport={'width': width, 'height': 860}, service_workers='block', reduced_motion='reduce', has_touch=mode.startswith('cleanup-') and width<768)
     p = ctx.new_page()
     p.set_default_timeout(6500)
     calls, faults, errors, held, changed = [], [], [], [], []
     actor = 'Dene' if owner == 'dene' else 'Joel'
     other = 'Joel' if owner == 'dene' else 'Dene'
     receipt_key = 'showdown.backstage.publication.v1.'+actor
+    cleanup = mode.startswith('cleanup-')
     reloaded = mode.startswith('reload-')
     dropped = mode in ('dropped','reload-dropped','reload-held','read-false-draft','read-false-public')
     p.on('pageerror', lambda e: errors.append(str(e)))
@@ -59,7 +60,7 @@ def exercise(browser, site, mode, width, owner, resume=""):
                     return
                 response = r.fetch()
                 assert response.status == 200
-                if mode=='success':
+                if mode=='success' or (cleanup and 'lost' not in mode):
                     return r.fulfill(response=response)
                 if mode == 'partial':
                     return r.fulfill(response=response, json={'ok': True})
@@ -168,6 +169,19 @@ def exercise(browser, site, mode, width, owner, resume=""):
             return remove.call(this,key);
           };
         })()""")
+    if cleanup:
+        # Only the actual owner receipt fails removal. The preflight probe
+        # and marker retention still succeed; the publication can commit.
+        p.add_init_script("""(() => {
+          const remove=Storage.prototype.removeItem;
+          window.__cleanupFault='"""+('silent' if 'silent' in mode else 'throw')+"""';
+          const key="""+json.dumps(receipt_key)+""";
+          Storage.prototype.removeItem=function(name){
+            if(name===key && window.__cleanupFault==='throw')throw Error('Synthetic receipt removal denied');
+            if(name===key && window.__cleanupFault==='silent')return;
+            return remove.call(this,name);
+          };
+        })()""")
     p.route('**/*', intercept)
     p.goto(site+'/admin/')
     p.fill('[name=email]', owner+'@example.invalid')
@@ -234,7 +248,7 @@ def exercise(browser, site, mode, width, owner, resume=""):
         print('PASS',mode,width,owner,'storage gate, private editing, explicit retry, no publication',flush=True)
         ctx.close()
         return
-    if mode in ('withdraw','reload-withdraw'):
+    if mode in ('withdraw','reload-withdraw') or (cleanup and 'withdraw' in mode):
         act('stage','hidden')
         act('confirmRelease')
         p.check('[name=approveRelease]')
@@ -256,6 +270,81 @@ def exercise(browser, site, mode, width, owner, resume=""):
             };
         }""")
         act('publishSelectedProfiles')
+    if cleanup:
+        if 'lost' in mode:
+            expect(p.locator('#dlgtitle')).to_have_text('Check publication')
+        else:
+            expect(p.locator('#feedResult')).to_have_attribute('data-result','ok')
+        raw=p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)
+        assert json.loads(raw)=={'version':saved['version'],'before':old_public['revision']},raw
+        actual=api('load')
+        assert actual['published']['revision']==old_public['revision']+1
+        assert actual['draft']==saved['draft']
+        if 'withdraw' in mode:
+            assert actual['published']['stage']=='hidden'
+        else:
+            assert actual['published']['artists'][0]['bio']=='Approved '+mode
+            assert actual['published']['artists'][1:]==old_public['artists'][1:]
+        # A distinct owner marker must never be removed by this recovery.
+        other_key='showdown.backstage.publication.v1.'+other
+        other_raw=json.dumps({'version':2,'before':1},separators=(',',':'))
+        p.evaluate('([key,value])=>sessionStorage.setItem(key,value)',[other_key,other_raw])
+        if 'lost' not in mode:
+            expect(p.locator('#feedResult')).to_contain_text('could not clear the receipt')
+            expect(p.locator('#pendingPublication')).to_contain_text('could not clear the receipt')
+            act('openPublicationCheck')
+            expect(p.locator('#releaseRecoveryStatus')).to_contain_text('could not clear the receipt')
+        else:
+            expect(p.locator('#dlgtitle')).to_have_text('Check publication')
+        act('checkPublication')
+        # Reconciliation succeeded, but the local marker is retained: keep
+        # the action visible and accurately explain the remaining failure.
+        expect(p.locator('#releaseRecoveryStatus')).to_contain_text('public feeds agree')
+        expect(p.locator('#releaseRecoveryStatus')).to_contain_text('could not clear the receipt')
+        expect(p.locator('#pop')).to_be_visible()
+        expect(p.locator('[data-act=checkPublication]')).to_have_text('Check again and clear receipt')
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)',other_key)==other_raw
+        if 'reload' in mode:
+            act('close')
+            expect(p.locator('#pendingPublication')).to_contain_text('could not clear the receipt')
+            # Private editing is still allowed, and a later saved draft must
+            # be adopted on an explicit retry without republishing.
+            expect(p.locator('[name=notice]')).to_be_editable()
+            latest=api('load')
+            latest['draft']['artists'][5]['notes']='Later private draft after cleanup failure'
+            actual=api('save',version=latest['version'],draft=latest['draft'])
+            p.reload()
+            expect(p.locator('#publicationRecoveryHome')).to_be_visible()
+            act('go','publish')
+            act('openPublicationCheck')
+            # After reload only the numeric marker is known, never the
+            # previous confirmation. Reconcile again, still with failed cleanup.
+            act('checkPublication')
+            expect(p.locator('#releaseRecoveryStatus')).to_contain_text('public feeds agree')
+            expect(p.locator('#releaseRecoveryStatus')).to_contain_text('could not clear the receipt')
+            assert api('load')==actual
+            assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
+        p.evaluate("window.__cleanupFault='none'")
+        retry=p.locator('[data-act=checkPublication]')
+        if width>=768:
+            retry.focus()
+            p.keyboard.press('Enter')
+        else:
+            retry.tap()
+        expect(p.locator('#pop')).to_be_hidden()
+        expect(p.locator('#pendingPublication')).to_have_count(0)
+        expect(p.locator('#feedResult')).to_have_attribute('data-result','ok')
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key) is None
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)',other_key)==other_raw
+        assert api('load')==actual
+        assert p.request.get(site+'/api/lineup').json()==actual['published']
+        assert sum(a in ('publishProfiles','publish') for a in calls)==1,calls
+        assert calls.count('login')==1 and calls.count('verify')==1,calls
+        assert not errors,errors
+        print('PASS',mode,width,owner,'confirmed release, failed cleanup keeps explicit recovery open, later retry clears only owner receipt; one publication',flush=True)
+        ctx.close()
+        return
     if mode in ('storage-blocked','rejected','success'):
         if mode=='storage-blocked':
             expect(p.locator('#modalmsg')).to_contain_text('No publication was sent')
@@ -465,8 +554,16 @@ if __name__ == '__main__':
         ('storage-preflight-late',768,'joel',''),
         ('storage-preflight-marker',320,'joel',''),
     ]
+    cases += [
+        ('cleanup-ack',320,'dene',''),
+        ('cleanup-ack-silent',1440,'joel',''),
+        ('cleanup-lost',390,'joel',''),
+        ('cleanup-lost-silent-reload',768,'dene',''),
+        ('cleanup-ack-reload',390,'dene',''),
+        ('cleanup-withdraw-silent',1440,'joel',''),
+    ]
     for mode,width,owner,resume in cases:
-        if len(sys.argv)>1 and ('verify-resume' if resume else 'storage-preflight' if mode.startswith('storage-preflight-') else mode) not in sys.argv[1:]: continue
+        if len(sys.argv)>1 and ('verify-resume' if resume else 'storage-preflight' if mode.startswith('storage-preflight-') else 'cleanup' if mode.startswith('cleanup-') else mode) not in sys.argv[1:]: continue
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=str(sock.getsockname()[1])
