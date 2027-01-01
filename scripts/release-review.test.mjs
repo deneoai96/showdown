@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {release,sanitise} from '../public/admin/model.js';
-import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,expectedPoster} from '../public/admin/release-review.js';
+import {linkReview,profileReview,withheldProfiles,verifyPublicFeeds,verifyPublicGuide,verifyPublicPortraits,expectedPoster,readPublicationReceipt,beginPublicationReceipt,clearPublicationReceipt} from '../public/admin/release-review.js';
 
 function fixture(){
  return sanitise({notice:'',change:3,reset:10,welcome:10,awards:20,length:15,
@@ -227,4 +227,39 @@ test('guide recheck independently detects a newer public revision or a same-revi
   return Response.json({...record,revision:record.revision+1});
  }),'different revision (8)');
  assert.equal(await verifyPublicGuide(record,async()=>Response.json({...record,notice:'different'})),'content differs');
+});
+
+function receiptStorage(){
+ const data=new Map();
+ return {data,getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value),removeItem:key=>data.delete(key)};
+}
+test('publication receipt stores only counters before sending, scopes owners, and is not overwritten',()=>{
+ const storage=receiptStorage();
+ assert.equal(readPublicationReceipt(storage,'Dene'),null);
+ assert.equal(beginPublicationReceipt(storage,'Dene',11,7),null);
+ assert.deepEqual([...storage.data.values()],['{"version":11,"before":7}']);
+ const pending={actor:'Dene',version:11,before:7,expected:null};
+ assert.deepEqual(readPublicationReceipt(storage,'Dene'),pending);
+ assert.deepEqual(beginPublicationReceipt(storage,'Dene',12,8),pending);
+ assert.equal(readPublicationReceipt(storage,'Joel'),null);
+ assert.equal(beginPublicationReceipt(storage,'Joel',12,8),null);
+ clearPublicationReceipt(storage,'Dene');
+ assert.equal(readPublicationReceipt(storage,'Dene'),null);
+ assert.deepEqual(readPublicationReceipt(storage,'Joel'),{actor:'Joel',version:12,before:8,expected:null});
+ assert.throws(()=>beginPublicationReceipt(storage,'Unverified',12,8),/Unknown/);
+ assert.throws(()=>beginPublicationReceipt(storage,'Dene',-1,7),/Invalid/);
+});
+test('corrupt receipt needs a read-only check and unavailable storage refuses a new send',()=>{
+ const storage=receiptStorage(),key='showdown.backstage.publication.v1.Dene';
+ for(const value of ['','null','{}','{"version":1,"before":2,"expected":"private"}','{"version":-1,"before":2}','x'.repeat(121)]){
+  storage.setItem(key,value);
+  assert.deepEqual(beginPublicationReceipt(storage,'Dene',2,1),{actor:'Dene',version:null,before:null,expected:null});
+  assert.equal(storage.getItem(key),value);
+ }
+ clearPublicationReceipt(storage,'Dene');
+ assert.throws(()=>beginPublicationReceipt({...storage,setItem(){}},'Dene',11,7),/not retained/);
+ assert.throws(()=>beginPublicationReceipt({...storage,getItem(){throw Error('denied')}},'Dene',11,7),/denied/);
+ beginPublicationReceipt(storage,'Dene',11,7);
+ assert.throws(()=>clearPublicationReceipt({...storage,removeItem(){}},'Dene'),/not be cleared/);
+ assert.equal(readPublicationReceipt(storage,'Dene').before,7);
 });

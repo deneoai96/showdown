@@ -1,5 +1,7 @@
 """Interrupted publication uses disposable local accounts and no production writes."""
 import os
+import json
+import sys
 import socket
 import subprocess
 from playwright.sync_api import expect, sync_playwright
@@ -10,7 +12,11 @@ def exercise(browser, site, mode, width, owner):
     p = ctx.new_page()
     p.set_default_timeout(6500)
     calls, faults, errors, held, changed = [], [], [], [], []
+    actor = 'Dene' if owner == 'dene' else 'Joel'
     other = 'Joel' if owner == 'dene' else 'Dene'
+    receipt_key = 'showdown.backstage.publication.v1.'+actor
+    reloaded = mode.startswith('reload-')
+    dropped = mode in ('dropped','reload-dropped','reload-held')
     p.on('pageerror', lambda e: errors.append(str(e)))
 
     def api(action, **fields):
@@ -30,13 +36,24 @@ def exercise(browser, site, mode, width, owner):
             calls.append(action)
             if action in ('publishProfiles', 'publish'):
                 assert sum(a in ('publishProfiles','publish') for a in calls)==1
-                if mode == 'dropped':
+                if mode=='storage-blocked':
+                    raise AssertionError('Publication was sent despite unavailable receipt storage')
+                if mode=='rejected':
+                    return r.fulfill(status=409,json={'error':'Synthetic changed draft'})
+                if mode in ('dropped','reload-dropped'):
                     return r.abort('failed')
-                if mode == 'held':
+                if mode=='reload-inflight-commit':
+                    response=r.fetch()
+                    assert response.status==200
+                    held.append(r)
+                    return
+                if mode in ('held','reload-held'):
                     held.append(r)
                     return
                 response = r.fetch()
                 assert response.status == 200
+                if mode=='success':
+                    return r.fulfill(response=response)
                 if mode == 'partial':
                     return r.fulfill(response=response, json={'ok': True})
                 if mode == 'different':
@@ -57,7 +74,7 @@ def exercise(browser, site, mode, width, owner):
                     return
                 if fault == 'expired':
                     return r.fulfill(status=401, json={'error': 'Please sign in.'})
-        if r.request.url == site+'/lineup.json' and mode == 'feeds' and not getattr(intercept, 'ready', False):
+        if r.request.url == site+'/lineup.json' and mode in ('feeds','reload-feeds') and not getattr(intercept, 'ready', False):
             return r.fulfill(status=503, json={'error':'Synthetic outage'})
         if (r.request.url == site+'/lineup.json' and mode == 'race'
                 and 'publishProfiles' in calls and not changed):
@@ -83,7 +100,15 @@ def exercise(browser, site, mode, width, owner):
     old_public = saved['published']
     act('refresh')
     act('go','publish')
-    if mode == 'withdraw':
+    if mode=='storage-blocked':
+        p.evaluate("""() => {
+            const original=Storage.prototype.setItem;
+            Storage.prototype.setItem=function(key,value){
+                if(key.startsWith('showdown.backstage.publication.'))throw Error('Synthetic storage denied');
+                return original.call(this,key,value);
+            };
+        }""")
+    if mode in ('withdraw','reload-withdraw'):
         act('stage','hidden')
         act('confirmRelease')
         p.check('[name=approveRelease]')
@@ -97,6 +122,37 @@ def exercise(browser, site, mode, width, owner):
             if box.count():
                 box.check()
         act('publishSelectedProfiles')
+    if mode in ('storage-blocked','rejected','success'):
+        if mode=='storage-blocked':
+            expect(p.locator('#modalmsg')).to_contain_text('No publication was sent')
+            assert not any(a in ('publishProfiles','publish') for a in calls)
+            assert api('load')==saved
+        elif mode=='rejected':
+            expect(p.locator('#dlgtitle')).to_have_text('Saved draft changed')
+            assert api('load')==saved
+        else:
+            p.wait_for_selector('#feedResult[data-result=ok]')
+            expect(p.locator('#feedResult')).to_contain_text('saved')
+            assert api('load')['published']['revision']==old_public['revision']+1
+        assert p.evaluate('localStorage.length===0 && sessionStorage.length===0')
+        assert not errors, errors
+        print('PASS',mode,width,'receipt write failure sends nothing; definitive outcome clears marker',flush=True)
+        ctx.close()
+        return
+    if mode in ('reload-held','reload-inflight-commit'):
+        for _ in range(50):
+            if held: break
+            p.wait_for_timeout(50)
+        assert len(held)==1
+        # Reload before the interrupted request has returned any receipt.
+        expect(p.locator('#pop')).to_be_visible()
+        p.reload()
+        p.wait_for_selector('.hero')
+        try: held.pop().abort('failed')
+        except Exception: pass
+        expect(p.locator('#publicationRecoveryHome')).to_be_visible()
+        act('go','publish')
+        act('selectProfiles')
     if mode=='held':
         for _ in range(50):
             if held: break
@@ -114,11 +170,11 @@ def exercise(browser, site, mode, width, owner):
     expect(p.locator('[data-act=publish]')).to_have_count(0)
     assert p.evaluate('document.querySelector("#pop").scrollWidth <= document.querySelector("#pop").clientWidth+1')
     actual=api('load')
-    if mode=='dropped':
+    if dropped:
         assert actual['published']==old_public
     else:
         assert actual['published']['revision']==old_public['revision']+1
-        if mode=='withdraw':
+        if mode in ('withdraw','reload-withdraw'):
             assert actual['published']['stage']=='hidden'
         else:
             now=actual['published']
@@ -127,9 +183,54 @@ def exercise(browser, site, mode, width, owner):
             assert now['artists'][1:]==old_public['artists'][1:]
         assert actual['draft']==saved['draft']
 
+    if reloaded:
+        # The marker must contain only the original numeric versions, never
+        # approvals, owner addresses, selected IDs, drafts or public candidates.
+        raw=p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)
+        assert json.loads(raw)=={'version':saved['version'],'before':old_public['revision']}, raw
+        assert p.evaluate('localStorage.length===0 && sessionStorage.length===1')
+        if mode=='reload-owner':
+            act('close')
+            act('logout')
+            p.fill('[name=email]',other.lower()+'@example.invalid')
+            p.click('#access [type=submit]')
+            p.wait_for_selector('[name=code]')
+            p.click('#access [type=submit]')
+            p.wait_for_selector('.hero')
+            assert p.locator('#publicationRecoveryHome').count()==0
+            act('go','publish')
+            assert p.locator('#pendingPublication').count()==0
+            assert api('load')['actor']==other
+            assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
+            act('logout')
+            p.fill('[name=email]',owner+'@example.invalid')
+            p.click('#access [type=submit]')
+            p.wait_for_selector('[name=code]')
+            p.click('#access [type=submit]')
+            p.wait_for_selector('.hero')
+        elif mode not in ('reload-held','reload-inflight-commit'):
+            if mode=='reload-expired':
+                faults.append('expired')
+            p.reload()
+            if mode=='reload-expired':
+                p.wait_for_selector('[name=email]')
+                p.fill('[name=email]',owner+'@example.invalid')
+                p.click('#access [type=submit]')
+                p.wait_for_selector('[name=code]')
+                p.click('#access [type=submit]')
+            p.wait_for_selector('.hero')
+        if mode not in ('reload-held','reload-inflight-commit'):
+            expect(p.locator('#publicationRecoveryHome')).to_be_visible()
+            act('go','publish')
+            expect(p.locator('#pendingPublication')).to_be_visible()
+            act('openPublicationCheck' if mode=='reload-withdraw' else 'selectProfiles')
+        expect(p.locator('#dlgtitle')).to_have_text('Check publication')
+        expect(p.locator('#dlgtitle')).to_be_focused()
+        assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key)==raw
+        assert sum(a in ('publishProfiles','publish') for a in calls)==1
     if mode=='superseded':
         actual=api('publish',version=actual['version'], stage='hidden')
-    if mode=='laterdraft':
+    if mode in ('laterdraft','reload-laterdraft'):
         latest=api('load')
         latest['draft']['artists'][4]['notes']='Separate later edit'
         actual=api('save',version=latest['version'],draft=latest['draft'])
@@ -145,7 +246,7 @@ def exercise(browser, site, mode, width, owner):
         p.wait_for_selector('#pop',state='hidden')
         act('selectProfiles')
         expect(p.locator('#dlgtitle')).to_have_text('Check publication')
-    if mode=='feeds':
+    if mode in ('feeds','reload-feeds'):
         act('checkPublication')
         expect(p.locator('#releaseRecoveryStatus')).to_contain_text('Poster unavailable')
         expect(p.locator('#pop')).to_be_visible()
@@ -178,9 +279,12 @@ def exercise(browser, site, mode, width, owner):
     p.wait_for_selector('#pop',state='hidden')
     p.wait_for_selector('#feedResult[data-result=ok]')
     result=p.locator('#feedResult').inner_text()
-    if mode=='dropped':
+    if dropped:
         assert 'No new public release was visible' in result
         assert actual['published']==old_public
+    elif reloaded:
+        assert 'cannot confirm that it matches the previously reviewed release' in result
+        assert 'matches the reviewed release' not in result
     elif mode=='superseded':
         assert 'differs from the reviewed release' in result
     else:
@@ -188,13 +292,18 @@ def exercise(browser, site, mode, width, owner):
     assert api('load')==actual
     assert p.request.get(site+'/api/lineup').json()==actual['published']
     assert sum(a in ('publishProfiles','publish') for a in calls)==1, calls
+    assert p.evaluate('(key)=>sessionStorage.getItem(key)',receipt_key) is None
+    assert p.evaluate('sessionStorage.length===0 && localStorage.length===0')
     assert not errors, errors
     ctx.close()
     print('PASS', mode, width, 'single explicit publish; exact current release; private draft preserved')
 
 
 if __name__ == '__main__':
-    for i, mode in enumerate(('partial','lost','dropped','different','actor','superseded','laterdraft','retry','expired','feeds','held','withdraw','race','cancelcheck')):
+    modes=('partial','lost','dropped','different','actor','superseded','laterdraft','retry','expired','feeds','held','withdraw','race','cancelcheck',
+           'reload-lost','reload-dropped','reload-held','reload-owner','reload-expired','reload-laterdraft','reload-feeds','storage-blocked','rejected','success','reload-withdraw','reload-inflight-commit')
+    for i, mode in enumerate(modes):
+        if len(sys.argv)>1 and mode not in sys.argv[1:]: continue
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             port=str(sock.getsockname()[1])
