@@ -24,6 +24,7 @@ if(review)history.replaceState(null,'',location.pathname);
 let state,d,page='home',dirty=false,stage='lineup',current='',picture='',timer,editing=false,filter='',ownerQueue='',search='',activitySearch='',activityKind='',busy=false,restoreTarget=null,linkValue='';
 let groups=[...allGroups];
 let releaseApproval=null,replyReview=null,profileSelection=null;
+let replyChecking=false,replyApplying=false;
 let pendingPublication=null,publicationSending=false,publicationStorageBlocked=false;
 const selection=()=>stage==='rounds'?groups:undefined;
 const stageTitle=p=>p.releasedRounds?'Rounds '+p.releasedRounds.join(', '):p.stage==='hidden'?'Hidden':options[p.stage];
@@ -2435,11 +2436,38 @@ function showArtistReply(){
 }
 function replyChoices(form){return Object.fromEntries([...new FormData(form)].map(([key,value])=>[key.slice('reply-'.length),value]))}
 async function applyArtistReply(){
- cleanOnly();const form=$('#resolveReply');
- if(!form||!replyReview||replyReview.artist!==current||replyReview.version!==state.version||replyReview.source!==d)throw Error('Reload the artist reply before applying changes.');
+ cleanOnly();const form=$('#resolveReply'),reviewing=replyReview;
+ const active=()=>form?.isConnected&&pop.open&&replyReview===reviewing;
+ const guard=()=>{
+  cleanOnly();
+  if(!active()||!reviewing||reviewing.artist!==current||reviewing.version!==state.version||reviewing.source!==d)throw Error('Reload the artist reply before applying changes.');
+ };
+ guard();
  if(!form.reportValidity())return;
- const choices=replyChoices(form);replyReview.plan.apply(choices);
- form.inert=true;try{await write('accept',{artist:current,replyChoices:choices})}finally{form.inert=false}
+ const choices=replyChoices(form),next=reviewing.plan.apply(choices),a=byId(current);
+ // Only a newly adopted nonempty image needs review. Keeping an existing photo,
+ // removing it or accepting text alone must not depend on unrelated previews.
+ if(next.photo&&next.photo!==a.photo){
+  const image=form.querySelector('[data-reply-field="portrait"] img[data-picture="'+next.photo+'"]');
+  if(!image?.hasAttribute('src')||!image.complete||!image.naturalWidth)
+   throw Error('Review the replacement portrait first. Retry its preview or keep the saved portrait.');
+  const fields=[...form.querySelectorAll('fieldset')];
+  replyChecking=true;fields.forEach(el=>el.inert=true);
+  $('#modalmsg').textContent='Checking the selected replacement portrait...';
+  try{
+   const {jpeg}=await api('photo',{id:next.photo});await verifyPortrait(next.photo,jpeg);
+   if(!active())return;
+   guard();
+  }catch(ex){
+   if(!active())return;
+   if(ex.status===401||ex.code==='OWNER_CHANGED')throw ex;
+   throw Error('The replacement portrait could not be verified. Retry applying your choices or keep the saved portrait. The reply has not been closed.');
+  }finally{replyChecking=false;fields.forEach(el=>el.inert=false)}
+ }
+ // Cancellation is only possible during the read-only preflight. Once the
+ // acceptance is sent, do not imply that closing the dialog cancels the write.
+ guard();replyApplying=true;form.inert=true;
+ try{await write('accept',{artist:current,replyChoices:choices})}finally{form.inert=false;replyApplying=false}
  pop.close();await edit(current);notice('Artist reply reviewed. Public release unchanged.');
 }
 function sessionDialog(ex){
@@ -2702,7 +2730,7 @@ document.addEventListener('click',async e=>{
  if(busy){
   // Let touch users cancel a read-only review preflight as well as
   // keyboard users pressing Escape. Its late response is ignored.
-  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||$('#crewSheetReview')||portraitChecking||['#bulkSelection','#profileImport','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
+  if(b.dataset.act==='close'&&($('#releaseRecoveryStatus')||$('#saveCheckStatus')||$('#crewSheetReview')||portraitChecking||replyChecking||['#bulkSelection','#profileImport','#profileRestore','#fullRestore','#backupFileForm','#backupReview'].some(s=>$(s)?.inert)))pop.close();
   return;
  }
  const key=b.dataset.act,card=$('#profile'),transition=!!card&&editorTransitions.has(key);
@@ -2732,7 +2760,7 @@ document.addEventListener('click',async e=>{
    b.focus({preventScroll:true});
  }
 });
-pop.addEventListener('cancel',e=>{if((portraitUploading&&!portraitChecking)||publicationSending)e.preventDefault()});
+pop.addEventListener('cancel',e=>{if((portraitUploading&&!portraitChecking)||publicationSending||replyApplying)e.preventDefault()});
 pop.addEventListener('close',()=>{linkValue='';if(!pop.open){const opener=dialogReturn;dialogReturn=null;dialogHeaderSize.disconnect();const bulkClosed=!!bulkReview;pop.innerHTML='';recovery=null;pendingSheet=null;bulkReview=null;portraitReview=null;releaseApproval=null;replyReview=null;profileSelection=null;
   backupRecovery=null;if(backupDialog){backupDialog=false;$('[data-act=recoverBackup]')?.focus({preventScroll:true})}
   if(bulkClosed)$('[data-act=paste]')?.focus({preventScroll:true});

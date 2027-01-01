@@ -436,3 +436,32 @@ test('the compatibility poster signals event withdrawal even with the lineup alr
  assert.deepEqual(await retired.json(),body);
  assert.equal((await (await e.get()).json()).eventWithdrawn,true);
 });
+
+// A replacement is content-addressed. A storage row existing under its ID
+// does not establish that the returned bytes are the artist's photograph.
+for(const keep of [false,true])test('artist reply rejects mismatched stored replacement; '+(keep?'keep saved':'retry exact bytes'),async()=>{
+ const e=env(),owner=await e.login(),artist=ids[0],old=await (await e.get()).json();
+ const make=n=>Buffer.from([255,216,255,n,255,217]).toString('base64');
+ const initial=(await owner.call('load')).data;
+ const existing=(await owner.call('upload',{jpeg:make(1)})).data.id;
+ Object.assign(initial.draft.artists[0],{photo:existing,credit:'Original fixture credit',photoOK:true,profileOK:true});
+ const saved=(await owner.call('save',{draft:initial.draft,version:initial.version})).data;
+ const invited=(await owner.call('invite',{artist,version:saved.version})).data;
+ const token=invited.secret,baseline=(await e.post('artistRead',{token})).data.profile;
+ const proposed=make(2),id=createHash('sha256').update(proposed).digest('hex');
+ assert.equal((await e.post('artistSubmit',{token,profile:{...baseline,bio:'Synthetic reply',credit:'Replacement fixture credit'},jpeg:proposed,approve:true})).status,200);
+ const pending=(await owner.call('load')).data;
+ e.db.sqlite.prepare('UPDATE media SET jpeg=? WHERE id=?').run(make(1),id);
+ const attempt=await owner.call('accept',{artist,version:pending.version,replyChoices:{portrait:'artist',bio:'artist'}});
+ assert.equal(attempt.status,422);
+ assert.deepEqual((await owner.call('load')).data,pending);
+ assert.deepEqual(await (await e.get()).json(),old);
+ if(!keep)e.db.sqlite.prepare('UPDATE media SET jpeg=? WHERE id=?').run(proposed,id);
+ const accepted=await owner.call('accept',{artist,version:pending.version,replyChoices:{portrait:keep?'saved':'artist',bio:'artist'}});
+ assert.equal(accepted.status,200);
+ const a=accepted.data.draft.artists[0];
+ assert.equal(a.photo,keep?existing:id);assert.equal(a.credit,keep?'Original fixture credit':'Replacement fixture credit');
+ assert.equal(a.bio,'Synthetic reply');assert.equal(a.photoOK,keep);assert.equal(a.profileOK,false);
+ assert.equal(accepted.data.invites.length,0);assert.equal(accepted.data.version,pending.version+1);
+ assert.deepEqual(await (await e.get()).json(),old);
+});

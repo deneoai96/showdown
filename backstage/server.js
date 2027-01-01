@@ -199,7 +199,11 @@ async function admin(db,r,b,send){
    if(inv.baseline!==JSON.stringify(profile(a))&&!Object.hasOwn(b,'replyChoices'))
     abort(422,'The artist replied to an older profile. Reload Backstage and review the field-by-field comparison.');
    const merged=artistReplyPlan(JSON.parse(inv.baseline),a,JSON.parse(inv.suggestion)).apply(b.replyChoices);
-   if(merged.photo&&merged.photo!==a.photo)await readPhoto(db,merged.photo);
+   if(merged.photo&&merged.photo!==a.photo){
+    const jpeg=await readPhoto(db,merged.photo);
+    if(typeof jpeg!=='string'||await sha(jpeg)!==merged.photo)
+     abort(422,'The replacement portrait could not be verified. Keep the saved portrait or retry after checking the image.');
+   }
    Object.assign(a,merged);
    d=sanitise(d);
   }
