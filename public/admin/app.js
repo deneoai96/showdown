@@ -3104,7 +3104,7 @@ async function accountPanel(){
   if(info.actor!==actor)throw Error('Account changed. Refresh before continuing.');
   const row=(name,note,action)=>'<div class="line"><div><b>'+esc(name)+'</b><small>'+esc(note)+'</small></div>'+action+'</div>';
   get('#securityBody').innerHTML='<section><h3>Password</h3><p>'+(info.password?'Password sign-in enabled.':'You haven’t set a password yet.')+'</p>'+
-   (info.fresh?'<form id="passwordSetup"><input type="text" autocomplete="username" hidden value="'+esc(actor)+'">'+input('New password · 15 characters minimum','password','','type="password" autocomplete="new-password" required minlength="15" maxlength="256"')+
+   (info.fresh?'<form id="passwordSetup"><input type="text" autocomplete="username" hidden value="'+esc(actor)+'">'+input('New password · At least 10 characters including a special character such as !, @ or #','password','','type="password" autocomplete="new-password" required minlength="10" maxlength="256"')+
     input('Confirm password','confirmation','','type="password" autocomplete="new-password" required maxlength="256"')+
     '<small>Saving signs out your other devices.</small><button type="submit" class="main">'+(info.password?'Change password':'Set password')+'</button></form>':
     '<p>To change your password or passkeys, verify your email first.</p><button id="verifyAgain">Verify by email</button>')+
@@ -3127,6 +3127,8 @@ async function accountPanel(){
   if(info.fresh){
    get('#passwordSetup').onsubmit=e=>{
     e.preventDefault();const f=new FormData(e.target);
+    const candidate=f.get('password').normalize('NFC');
+    if([...candidate].length<10||!/[\p{P}\p{S}]/u.test(candidate))return say('Use at least 10 characters including a special character such as !, @ or #.');
     if(f.get('password')!==f.get('confirmation'))return say('Passwords do not match.');
     run(()=>api('setPassword',{password:f.get('password')}),'Password saved. Other sessions signed out.');
    };
