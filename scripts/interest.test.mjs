@@ -101,7 +101,7 @@ test('lost provider response retries with identical details and key',async t=>{
 });
 test('only approved endpoints invoke Pages Functions, and link and consent match',async()=>{
   const routes=JSON.parse(await readFile('public/_routes.json','utf8'));
- assert.deepEqual(routes.include,['/api/interest','/api/backstage','/api/lineup','/api/portrait','/lineup.json','/showdown.ics','/event.json','/tickets','/directions']);
+ assert.deepEqual(routes.include,['/api/voting','/api/interest','/api/backstage','/api/lineup','/api/portrait','/lineup.json','/showdown.ics','/event.json','/tickets','/directions']);
   const html=await readFile('index.template.html','utf8');
   assert.match(html,/href="#interest"/);
   assert.match(html,/id="interest-form"[^>]*action="\/api\/interest"/);
