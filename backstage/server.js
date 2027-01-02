@@ -105,7 +105,8 @@ async function credentials(db,r,b,env,actor,sid){
   return signIn({op,actor:owner,proof:await passwordProof(env,b.password)});
  }
  if(op==='setPassword'){
-  if(typeof b.password!=='string'||[...b.password.normalize('NFC')].length<15||!b.password.trim())abort(422,'Choose at least 15 characters.');
+  const candidate=typeof b.password==='string'?b.password.normalize('NFC'):'';
+  if([...candidate].length<10||!/[\p{P}\p{S}]/u.test(candidate))abort(422,'Use at least 10 characters including a special character such as !, @ or #.');
   return ok(await access(env,{...ctx,op,proof:await passwordProof(env,b.password)}));
  }
  if(op==='account'||op==='removeKey'||op==='revokeDevice'){
