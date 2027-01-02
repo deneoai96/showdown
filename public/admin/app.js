@@ -488,7 +488,7 @@ function nav(){
 function render(){
  const live=state.published;
  root.innerHTML='<div class="frame"><aside><div class="row"><div class="brand">'+crest+'<span>Backstage</span></div><div class="mobile">'+btn('logout',esc(state.actor)+' · Sign out')+'</div></div><nav aria-label="Workspace">'+nav()+'</nav><div class="end"><div class="flex mb"><b class="av">'+state.actor[0]+'</b><div><b>'+esc(state.actor)+'</b><small style="display:block">Owner</small></div></div>'+btn('logout','Sign out','full')+'</div></aside>'+
- '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div>'+(rehearsal?'':'<button id="openAccount" type="button">Account &amp; Security</button>')+'<button id="seasonOpen"  type="button">Event planner ＋</button><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
+ '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div>'+(rehearsal?'':'<a class="btn" href="/vote/?manage" target="_blank" rel="noopener">Live voting ↗</a><button id="openAccount" type="button">Account &amp; Security</button>')+'<button id="seasonOpen"  type="button">Event planner ＋</button><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
  const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live,{artwork,openPhoto,photoStatus})};
  f[page]();
  $('#seasonOpen').onclick=openSeason;
