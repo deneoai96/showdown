@@ -111,33 +111,63 @@ async function api(action,fields={},allowOwnerChange=false,signal=AbortSignal.ti
  if(rehearsal&&response.headers.has('X-Rehearsal-Code'))data.localCode=response.headers.get('X-Rehearsal-Code');
  return data;
 }
-function gate(second=false,code=''){
+function gate(second=false,code='',mode='email',trust=false){
+ const password=mode==='password',recover=mode==='recover';
  artwork.subject='';artwork.height=1920;
  state=null;d=null;pendingPublication=null;pendingReply=null;publicationStorageBlocked=false;resetPortraitReads();dirty=false;editing=false;picture='';photoId='';restoreTarget=null;linkValue='';current='';filter='';ownerQueue='';search='';
- root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'02':'01')+' / 02</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':'Sign in to manage SHOWDOWN Melbourne.')+'</p>'+
+ root.innerHTML='<div class="gate"><a href="/" class="masthead" aria-label="SHOWDOWN home">'+crest+'</a><form id="access"><div class="access-step"><span>Organiser access</span><span>'+(second?'Verify':password?'Password':'Email')+'</span></div><h1>Backstage</h1><p class="muted">'+(second?'Enter the eight-digit code in the same browser. It expires in ten minutes.':recover?'Verify your email to set or reset your password and manage passkeys.':password?'Use your organiser email and password.':'Use your approved email to receive a sign-in code.')+'</p>'+
  (rehearsal?'<p class="accent">Local rehearsal · no real email or publishing</p>':'')+
- (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="email" required'))+
- '<button class="main full" type="submit">'+(second?'Open Backstage':'Send sign-in code')+'</button>'+
+ (!second&&!rehearsal?'<div class="buttons"><button type="button" id="emailMode" aria-pressed="'+(!password)+'">Email code</button><button type="button" id="passwordMode" aria-pressed="'+password+'">Password</button></div>':'')+
+ (second?input('One-time code','code',code,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required'):input('Organiser email','email',rehearsal?'dene@example.invalid':'','type="email" autocomplete="username" required'))+
+ (password&&!second?input('Password','password','','type="password" autocomplete="current-password" maxlength="256" required'):'')+
+ (!rehearsal?'<label class="check"><input type="checkbox" id="trustedDevice" '+(trust?'checked':'')+'>Stay signed in for 30 days on this device</label>':'')+
+ '<button class="main full" type="submit">'+(second?'Open Backstage':password?'Sign in':'Send sign-in code')+'</button>'+
+ (!second&&!rehearsal?'<button type="button" class="full" id="keyLogin">Sign in with a passkey</button><button type="button" id="recoverAccount" class="full">Set up or reset password</button>':'')+
  (second?btn('gate','Use another address','full'):'<p class="muted">Use an approved inbox. Keep your sign-in code private.</p>')+
  '<div id="signerror" class="warn" role="alert"></div></form></div>';
+ if(!second&&!rehearsal){
+  const switchTo=m=>{
+   const value=$('[name=email]').value,keep=$('#trustedDevice').checked;
+   gate(false,'',m,keep);$('[name=email]').value=value;
+   $(value&&m==='password'?'[name=password]':'[name=email]').focus();
+  };
+  $('#passwordMode').onclick=()=>switchTo('password');
+  $('#emailMode').onclick=()=>switchTo('email');
+  $('#recoverAccount').onclick=()=>switchTo('recover');
+  $('#keyLogin').onclick=async()=>{
+   const form=$('#access');
+   if(form.dataset.pending)return;
+   form.dataset.pending='yes';for(const control of form.elements)control.disabled=true;
+   try{
+    const result=await useKey(false,$('#trustedDevice').checked);
+    if(result.ok!==true||!['Dene','Joel'].includes(result.actor))throw Error('Sign in again.');
+    await openOwnerWorkspace(false,result.actor);
+   }catch(e){if(form.isConnected)$('#signerror').textContent=e.message}
+   finally{delete form.dataset.pending;for(const control of form.elements)control.disabled=false}
+  };
+ }
  $('#access').onsubmit=async e=>{
   e.preventDefault();const form=e.target;
   if(form.dataset.pending)return;
   const fields=Object.fromEntries(new FormData(form));
   form.dataset.pending='yes';for(const control of form.elements)control.disabled=true;
   try{
-   const r=await api(second?'verify':'login',fields);
-   if(!second){
+   const keep=!!$('#trustedDevice')?.checked;
+   if(keep&&(second||password))fields.trust=true;
+   const r=await api(second?'verify':password?'password':'login',fields);
+   if(!second&&!password){
     if(r.ok!==true)requestRecovery();
-    else {gate(true,r.localCode||'');$('[name=code]').focus({preventScroll:true})}
+    else {gate(true,r.localCode||'',mode,keep);$('[name=code]').focus({preventScroll:true})}
    }else {
     if(r.ok!==true||!['Dene','Joel'].includes(r.actor))throw Error('Could not confirm sign-in. Check the connection.');
     // The code is already redeemed. Never leave a consumed code on screen
     // when the subsequent workspace read fails.
     await openOwnerWorkspace(false,r.actor);
+    if(recover&&state?.actor===r.actor)await accountPanel();
    }
   }catch(e){
    if(!form.isConnected)return;
+   if(password&&!second){$('#signerror').textContent=e.message;return}
    const rejected=e.status===401&&e.structured&&['Check the code and request a new one if needed.','This code is incorrect, expired or already used.'].includes(e.message);
    if(!second){
     if(e.status===429)$('#signerror').textContent='Too many attempts. Please wait and retry.';
@@ -458,10 +488,11 @@ function nav(){
 function render(){
  const live=state.published;
  root.innerHTML='<div class="frame"><aside><div class="row"><div class="brand">'+crest+'<span>Backstage</span></div><div class="mobile">'+btn('logout',esc(state.actor)+' · Sign out')+'</div></div><nav aria-label="Workspace">'+nav()+'</nav><div class="end"><div class="flex mb"><b class="av">'+state.actor[0]+'</b><div><b>'+esc(state.actor)+'</b><small style="display:block">Owner</small></div></div>'+btn('logout','Sign out','full')+'</div></aside>'+
- '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div><button id="seasonOpen" type="button">Event planner ＋</button><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
+ '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div>'+(rehearsal?'':'<button id="openAccount" type="button">Account &amp; Security</button>')+'<button id="seasonOpen"  type="button">Event planner ＋</button><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
  const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live,{artwork,openPhoto,photoStatus})};
  f[page]();
  $('#seasonOpen').onclick=openSeason;
+ if($('#openAccount'))$('#openAccount').onclick=accountPanel;
  if(page==='home'&&pendingPublication)$('.hero')?.insertAdjacentHTML('afterend',
   '<section id="publicationRecoveryHome" class="card stack tight" aria-label="Publication needs checking"><p class="warn" role="status">'+esc(publicationPendingMessage())+'</p>'+btn('go','Open publisher to check','main','publish')+'</section>');
  if(matchMedia('(max-width:840px)').matches){const nav=$('nav'),b=$('nav button.selected');nav.scrollLeft=Math.max(0,b.offsetLeft-60)}
@@ -3034,4 +3065,84 @@ function openSeason(){
  localView();
  if(!rehearsal&&!plans.length)sync();
  box.showModal();
+}
+
+async function useKey(enrol=false,trust=false){
+ if(!window.PublicKeyCredential||!navigator.credentials)throw Error('Use a browser with passkey support or sign in by email.');
+ const prefix=enrol?'enrol':'assert';
+ const {options}=await api(prefix+'Begin');
+ const decode=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+ const encode=b=>b?btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''):null;
+ options.challenge=decode(options.challenge);
+ if(enrol)options.user.id=decode(options.user.id);
+ for(const entry of options.excludeCredentials||[])entry.id=decode(entry.id);
+ let key;
+ try{key=await navigator.credentials[enrol?'create':'get']({publicKey:options})}
+ catch(e){throw Error(e.name==='InvalidStateError'?'This device already has a passkey for this account.':'Passkey cancelled or unavailable. Try again or use an email code.')}
+ const r=key.response;
+ const response={clientDataJSON:encode(r.clientDataJSON),...(enrol?{attestationObject:encode(r.attestationObject),transports:r.getTransports?.()||[]}:
+  {signature:encode(r.signature),authenticatorData:encode(r.authenticatorData),userHandle:encode(r.userHandle)})};
+ const credential={id:key.id,rawId:encode(key.rawId),response,type:key.type,clientExtensionResults:key.getClientExtensionResults()};
+ return api(prefix+'Finish',{credential,trust});
+}
+async function accountPanel(){
+ if(!state||$('.account-panel'))return;
+ const actor=state.actor;
+ const box=document.createElement('dialog');
+ box.className='account-panel season';
+ box.setAttribute('aria-label','Account & Security');
+ root.append(box);
+ box.onclose=()=>box.remove();
+ const get=q=>box.querySelector(q);
+ box.innerHTML='<div class="row"><div><small>'+esc(actor)+'</small><h2>Account &amp; Security</h2></div><button id="closeAccount">Close</button></div><p role="status">Checking your account…</p><div id="securityBody" class="stack"></div>';
+ get('#closeAccount').onclick=()=>box.close();
+ box.showModal();
+ const say=s=>{get('[role=status]').textContent=s;box.scrollTop=0};
+ async function refresh(message=''){
+  const info=await api('account');
+  if(!box.isConnected)return;
+  if(info.actor!==actor)throw Error('Account changed. Refresh before continuing.');
+  const row=(name,note,action)=>'<div class="line"><div><b>'+esc(name)+'</b><small>'+esc(note)+'</small></div>'+action+'</div>';
+  get('#securityBody').innerHTML='<section><h3>Password</h3><p>'+(info.password?'Password sign-in enabled.':'You haven’t set a password yet.')+'</p>'+
+   (info.fresh?'<form id="passwordSetup"><input type="text" autocomplete="username" hidden value="'+esc(actor)+'">'+input('New password · 15 characters minimum','password','','type="password" autocomplete="new-password" required minlength="15" maxlength="256"')+
+    input('Confirm password','confirmation','','type="password" autocomplete="new-password" required maxlength="256"')+
+    '<small>Saving signs out your other devices.</small><button type="submit" class="main">'+(info.password?'Change password':'Set password')+'</button></form>':
+    '<p>To change your password or passkeys, verify your email first.</p><button id="verifyAgain">Verify by email</button>')+
+   '</section><section><h3>Passkeys</h3><p>Use Face ID, a fingerprint or your device PIN.</p>'+
+   info.keys.map((k,i)=>row(k.label,'Added '+when(k.created),info.fresh?'<button data-remove="'+i+'">Remove</button>':'')).join('')+
+   (info.fresh?'<button id="newPasskey">Add a passkey</button>':'')+
+   '</section><section><h3>Signed-in devices</h3>'+info.devices.map((s,i)=>row(s.label,s.method+' · Expires '+when(s.expires),s.current?'<span class="pill">This session</span>':'<button data-end="'+i+'">Sign out</button>')).join('')+'</section>';
+  say(message);
+  const run=async(fn,msg)=>{
+   const controls=[...box.querySelectorAll('input,button')];
+   controls.forEach(b=>b.disabled=true);box.oncancel=e=>e.preventDefault();
+   try{
+    const result=await fn();
+    if(!result?.ok)throw Error('Refresh to confirm this change.');
+    get('#passwordSetup')?.reset();
+    await refresh(msg);
+   }catch(e){say(e.message)}
+   finally{controls.forEach(b=>b.disabled=false);box.oncancel=null}
+  };
+  if(info.fresh){
+   get('#passwordSetup').onsubmit=e=>{
+    e.preventDefault();const f=new FormData(e.target);
+    if(f.get('password')!==f.get('confirmation'))return say('Passwords do not match.');
+    run(()=>api('setPassword',{password:f.get('password')}),'Password saved. Other sessions signed out.');
+   };
+   get('#newPasskey').onclick=()=>run(()=>useKey(true),'Passkey added.');
+   box.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{
+    if(confirm('Remove this passkey and sign out other devices?'))run(()=>api('removeKey',{id:info.keys[b.dataset.remove].id}),'Passkey removed.');
+   });
+  }else get('#verifyAgain').onclick=async()=>{
+   if(dirty||editing)return say('Save your draft and close the editor first.');
+   if(!confirm('Sign out here and verify your email to manage credentials?'))return;
+   try{await api('logout');box.close();gate();$('#recoverAccount').click()}catch(e){say(e.message)}
+  };
+  box.querySelectorAll('[data-end]').forEach(b=>b.onclick=()=>{
+   const device=info.devices[b.dataset.end];
+   if(confirm('Sign out '+device.label+'?'))run(()=>api('revokeDevice',{ref:device.ref}),'Session signed out.');
+  });
+ }
+ try{await refresh()}catch(e){say(e.message)}
 }

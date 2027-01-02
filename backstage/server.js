@@ -1,3 +1,4 @@
+import {generateRegistrationOptions,generateAuthenticationOptions,verifyRegistrationResponse,verifyAuthenticationResponse} from '@simplewebauthn/server';
 import {statement as ps,storageFor} from './storage.js';
 import {parsePublication} from './publication.js';
 import {owners} from './owners.js';
@@ -53,13 +54,105 @@ async function start(db,r,b,send){
  ]);
  await send(email,code,id);return response();
 }
-async function verify(db,r,b){
+
+const rp='showdownaus.com';
+const bytes64=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+const from64=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+const duration=b=>b.trust===true?2592000:28800;
+function device(r){
+ const ua=r.headers.get('user-agent')||'';
+ const os=['iPhone','iPad','Android','Windows','Macintosh','Linux'].find(v=>ua.includes(v))||'Device';
+ const browser=/Edg/.test(ua)?'Edge':/Chrome|CriOS/.test(ua)?'Chrome':/Firefox|FxiOS/.test(ua)?'Firefox':/Safari/.test(ua)?'Safari':'Browser';
+ return browser+' · '+os;
+}
+async function access(env,p){
+ if(!env?.SHOWDOWN_BACKSTAGE_KEY||env.SUPABASE_URL?.replace(/\/$/,'')!==project)abort(503,'Use an email code to sign in here.');
+ const res=await fetch(project+'/rest/v1/rpc/showdown_access_v1',{
+  method:'POST',redirect:'manual',signal:AbortSignal.timeout(7500),
+  headers:{'Content-Type':'application/json',apikey:env.SUPABASE_PUBLISHABLE_KEY,'x-showdown-backstage':env.SHOWDOWN_BACKSTAGE_KEY},
+  body:JSON.stringify({p})
+ });
+ if(res.status!==200)abort(503,'Account security is unavailable. Try an email code.');
+ const data=await res.json();
+ if(!data||typeof data!=='object')throw Error();
+ if(data.error){
+  const errors={fresh:'Sign in with an email code again to change credentials.',duplicate:'That passkey is already registered.',full:'Remove an old passkey first.',challenge:'The passkey request expired. Start again.',session:'Sign in again.'};
+  abort(401,errors[data.error]||'Sign-in failed. Check your details or use an email code.');
+ }
+ return data;
+}
+async function passwordProof(env,password){
+ if(typeof password!=='string'||!password||password.length>256)abort(422,'Enter your password.');
+ const enc=new TextEncoder();
+ const key=await crypto.subtle.importKey('raw',enc.encode(env.SHOWDOWN_BACKSTAGE_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ return hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('showdown-password-v1\0'+password.normalize('NFC')))));
+}
+async function credentials(db,r,b,env,actor,sid){
+ const op=b.action,label=device(r),ctx={actor,sid,label};
+ if(!actor){
+  await limit(db,'access/'+await sha(r.headers.get('CF-Connecting-IP')||'local'),30,900);
+ }
+ async function signIn(params){
+  const token=nonce();
+  const result=await access(env,{...params,label,newSid:await sha(token),trust:b.trust===true});
+  if(!['Dene','Joel'].includes(result.actor))throw Error();
+  return ok({ok:true,actor:result.actor},200,{'Set-Cookie':cookie('session',token,duration(b))});
+ }
+ if(op==='password'){
+  const email=String(b.email||'').trim().toLowerCase();
+  const owner=owners.get(await sha(email))||'Unknown';
+  await limit(db,'password/'+owner,10,900);
+  return signIn({op,actor:owner,proof:await passwordProof(env,b.password)});
+ }
+ if(op==='setPassword'){
+  if(typeof b.password!=='string'||[...b.password.normalize('NFC')].length<15||!b.password.trim())abort(422,'Choose at least 15 characters.');
+  return ok(await access(env,{...ctx,op,proof:await passwordProof(env,b.password)}));
+ }
+ if(op==='account'||op==='removeKey'||op==='revokeDevice'){
+  return ok(await access(env,{...ctx,op,ref:String(b.ref||''),id:String(b.id||'')}));
+ }
+ const enrolling=op.startsWith('enrol');
+ const cookieName=enrolling?'enrol':'assert';
+ if(op.endsWith('Begin')){
+  const token=nonce();
+  let options;
+  if(enrolling){
+   const info=await access(env,{...ctx,op:'account'});
+   if(!info.fresh)abort(403,'Sign in with an email code to add a passkey.');
+   options=await generateRegistrationOptions({rpName:'SHOWDOWN Backstage',rpID:rp,userName:actor,
+    userID:new TextEncoder().encode('showdown-'+actor),attestationType:'none',timeout:90000,
+    authenticatorSelection:{residentKey:'required',userVerification:'required'},
+    excludeCredentials:info.keys.map(k=>({id:k.id}))});
+  }else options=await generateAuthenticationOptions({rpID:rp,timeout:90000,userVerification:'required'});
+  await access(env,{op,...ctx,challenge:options.challenge,ticket:await sha(token)});
+  return ok({options},200,{'Set-Cookie':cookie(cookieName,token,180)});
+ }
+ const token=cookieValue(r,cookieName),response=b.credential;
+ if(!hashOk(token)||typeof response?.id!=='string'||!/^[a-zA-Z0-9_-]{1,2048}$/.test(response.id))abort(400,'Restart passkey sign-in.');
+ const id=response.id;
+ const info=await access(env,{...ctx,op:enrolling?'enrolRead':'assertRead',id,ticket:await sha(token)});
+ const expected={response,expectedChallenge:info.challenge,expectedOrigin:site,expectedRPID:rp,requireUserVerification:true};
+ try{
+  if(enrolling){
+   const result=await verifyRegistrationResponse(expected);
+   if(!result.verified)throw Error();
+   const key=result.registrationInfo.credential;
+   if(key.id!==id)throw Error();
+   return ok(await access(env,{...ctx,op:'enrolFinish',id,pub:bytes64(key.publicKey),counter:key.counter}));
+  }
+  const result=await verifyAuthenticationResponse({...expected,credential:{id,publicKey:from64(info.pub),counter:info.counter}});
+  if(!result.verified)throw Error();
+  return await signIn({op:'assertFinish',id,pub:info.pub,previous:info.counter,counter:result.authenticationInfo.newCounter});
+ }catch(e){if(e instanceof Response)throw e;abort(401,'Could not verify the passkey. Try again or use an email code.')}
+}
+
+async function verify(db,r,b,env){
  const token=cookieValue(r,'challenge'),code=String(b.code);
  if(!hashOk(token)||!/^\d{8}$/.test(code))abort(401,'Check the code and request a new one if needed.');
  const id=await sha(token),proof=await sha(token+'/'+code),session=nonce(),now=Date.now();
  const result=await db.batch([
   ps(db,'attempt',id),
-  ps(db,'redeem',await sha(session),now+28800000,id,proof,now-600000),
+  ps(db,'redeem',await sha(session),now+duration(b)*1000,id,proof,now-600000),
   ps(db,'clearCode',id,proof)
  ]);
  if(!result[1].results.length)abort(401,'This code is incorrect, expired or already used.');
@@ -67,7 +160,11 @@ async function verify(db,r,b){
  // not to whatever session cookie a different browser tab may install later.
  const actor=result[1].results[0].actor;
  if(!['Dene','Joel'].includes(actor))abort(503,'Could not confirm sign-in. Check the connection.');
- return ok({ok:true,actor},200,{'Set-Cookie':cookie('session',session,28800)});
+ if(env?.SHOWDOWN_BACKSTAGE_KEY){
+  // Email access must remain available during an account-service outage.
+  try{await access(env,{op:'email',sid:await sha(session),actor,label:device(r)})}catch{}
+ }
+ return ok({ok:true,actor},200,{'Set-Cookie':cookie('session',session,duration(b))});
 }
 async function snapshot(db,actor){
  const [s,h,i]=await db.batch([ps(db,'desk'),
@@ -173,7 +270,8 @@ async function sharedPlans(env,hash,actor,b){
 
 async function admin(db,r,b,send,env){
  if(b.action==='login')return start(db,r,b,send);
- if(b.action==='verify')return verify(db,r,b);
+ if(b.action==='verify')return verify(db,r,b,env);
+ if(['password','assertBegin','assertFinish'].includes(b.action))return credentials(db,r,b,env);
  if(b.action==='artistRead'||b.action==='artistSubmit'||b.action==='artistReceipt')return artistAction(db,b,r);
  const sess=cookieValue(r,'session'),hash=await sha(sess);
  const actor=hashOk(sess)&&(await ps(db,'session',hash,Date.now()).first())?.actor;
@@ -182,6 +280,10 @@ async function admin(db,r,b,send,env){
  // the actor. Keep older clients compatible when they do not send the hint.
  if(Object.hasOwn(b,'expectedOwner')&&b.expectedOwner!==actor)
   abort(409,'This tab belongs to a different owner. Sign in as the original owner or explicitly reload the saved draft.','OWNER_CHANGED');
+ if(['account','setPassword','revokeDevice','removeKey','enrolBegin','enrolFinish'].includes(b.action)){
+  if(b.expectedOwner!==actor)abort(409,'Refresh Backstage to confirm the current account.');
+  return credentials(db,r,b,env,actor,hash);
+ }
  if(b.action==='loadPlans'||b.action==='savePlans')return sharedPlans(env,hash,actor,b);
  if(b.action==='sessionStatus')return ok({actor});
  if(b.action==='logout'){await ps(db,'logout',hash).run();return ok({ok:true},200,{'Set-Cookie':cookie('session','',0)})}
