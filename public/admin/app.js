@@ -2923,13 +2923,44 @@ function openSeason(){
  /^\d{4}-\d\d-\d\d$/.test(p.date)&&Number.isFinite(Date.parse(p.date))&&new Date(p.date).toISOString().slice(0,10)===p.date&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.start)&&
  ['rounds','size','minutes','gap','window'].every(k=>Number.isInteger(p[k])&&p[k]>=(k==='gap'?0:1)&&p[k]<=({rounds:20,size:50,minutes:180,gap:60,window:1440})[k])&&
  Array.isArray(p.done)&&p.done.length===tasks.length&&p.done.every(v=>typeof v==='boolean');
- let plans=[],snapshot;
+ let plans=[],snapshot,shared=false,version=-1,byline='',busy=false;
+ box.oncancel=e=>{if(busy)e.preventDefault()};
+ async function sync(next=null,copy=false){
+  if(busy)return;
+  busy=true;
+  const buttons=[...box.querySelectorAll('button,input,textarea')].filter(b=>!b.disabled);
+  buttons.forEach(b=>b.disabled=true);
+  const status=get('[role=status]');
+  status.textContent=next?'Saving shared plans…':'Loading shared plans…';
+  try{
+   const data=next?await api('savePlans',{version,items:next}):await api('loadPlans');
+   if(!box.isConnected)return;
+   if(!Array.isArray(data.items)||data.items.length>50||!data.items.every(valid)||!Number.isSafeInteger(data.version)||data.version<0||
+      (next&&data.version!==version+1))throw Error('Refresh to check the shared version.');
+   version=data.version;plans=data.items;shared=true;
+   byline=data.actor&&data.changed?'Last saved by '+data.actor+' · '+when(data.changed):'Visible to Dene and Joel';
+   if(copy)edit(copy);else index();
+   if(next)get('[role=status]').textContent='Saved for Dene and Joel.';
+  }catch(e){
+   status.textContent=e.message;
+   if(next){
+    const refresh=document.createElement('button');refresh.textContent='Reload shared plans';
+    refresh.type='button';refresh.onclick=()=>{if(confirm('Discard these edits and reload shared plans?'))sync()};
+    status.append(' ',refresh);
+   }
+  }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
+ }
+ function localView(){
+  try{loadPlans();shared=false;index()}
+  catch{frame('Device storage unavailable','<button id="cloudOnly">Open shared plans</button>');get('#cloudOnly').onclick=()=>sync()}
+ }
  function loadPlans(){
   snapshot=localStorage.getItem(key);
   plans=JSON.parse(snapshot||'[]');
   if(!Array.isArray(plans)||!plans.every(valid))throw Error();
  }
  function persist(next){
+  if(shared)return sync(next);
   try{
    if(localStorage.getItem(key)!==snapshot)throw Error();
    const value=JSON.stringify(next);
@@ -2945,10 +2976,15 @@ function openSeason(){
  function index(){
   const sorted=plans.map((p,i)=>({p,i})).sort((a,b)=>a.p.date.localeCompare(b.p.date));
   frame('Event planner','<div class="seasonLive"><b>Melbourne · VIC</b><span>23 Jan 2027 · Current workspace</span></div>'+
-   '<p>Plans stay in this browser. Export a plan to share it with another organiser. Only Melbourne can publish.</p>'+
+   '<div class="buttons"><button id="cloudPlans" class="'+(shared?'main':'')+'">Shared</button><button id="myPlans" class="'+(!shared?'main':'')+'">This device</button>'+(shared?'<button id="reloadPlans">Refresh</button>':'')+'</div>'+
+   '<small>'+esc(shared?byline:'Only saved in this browser. Open a plan to share a copy.')+'</small>'+
+   (plans.some((p,i)=>plans.some((q,j)=>i!==j&&q.date===p.date))?'<p class="warn">Multiple events on the same date. Check crew availability.</p>':'')+
    (plans.length?'<div class="parts"><div><small>Regions planned</small><b>'+new Set(plans.map(p=>p.region)).size+'</b></div><div><small>DJ slots</small><b>'+plans.reduce((n,p)=>n+p.rounds*p.size,0)+'</b></div><div><small>Venues booked</small><b>'+plans.filter(p=>p.done[0]).length+'</b></div><div><small>Lineups ready</small><b>'+plans.filter(p=>p.done[2]).length+'</b></div></div>':'')+'<div class="regions">'+Object.keys(zones).map(z=>'<button data-region="'+z+'">'+z+' ＋</button>').join('')+'</div>'+
    '<div class="row"><b>Plans · '+plans.length+'</b><button id="bring">Import plan</button><input hidden type="file" accept=".json" id="planFile"></div>'+
    (sorted.map(({p,i})=>'<button class="eventRow" data-plan="'+i+'"><span><b>'+esc(p.city)+' · '+p.region+'</b><small>'+esc(p.date)+' · '+esc(p.venue||'Venue undecided')+'</small><small>'+p.rounds+' × '+p.size+' DJs · '+(tasks.find((_,j)=>!p.done[j])?'Next check — '+tasks.find((_,j)=>!p.done[j]):'All checks complete')+'</small></span><span>'+p.done.filter(Boolean).length+'/6 ›</span></button>').join('')||'<p>Choose a state or territory to start a plan.</p>'));
+  get('#cloudPlans').onclick=()=>sync();
+  get('#myPlans').onclick=localView;
+  if(shared)get('#reloadPlans').onclick=()=>sync();
   box.querySelectorAll('[data-region]').forEach(b=>b.onclick=()=>edit({region:b.dataset.region,city:'',venue:'',date:'',start:'17:00',rounds:5,size:5,minutes:15,gap:3,window:540,notes:'',done:tasks.map(()=>false)}));
   box.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>edit(plans[b.dataset.plan],Number(b.dataset.plan)));
   get('#bring').onclick=()=>(get('#planFile').value='',get('#planFile').click());
@@ -2964,9 +3000,9 @@ function openSeason(){
  }
  function edit(p,i){
   const fields={city:'City',venue:'Venue',date:'Event date',start:'First set',rounds:'Rounds',size:'DJs per round',minutes:'Set (min)',gap:'Between sets (min)',window:'Available (min)'};
-  frame(p.region+' / '+(i==null?'New plan':'Edit plan'),'<form><div class="planGrid">'+Object.entries(fields).map(([k,l])=>'<label>'+l+'<input name="'+k+'" type="'+({city:'text',venue:'text',date:'date',start:'time'}[k]||'number')+'" value="'+esc(p[k])+'" '+(k==='venue'?'':'required')+' maxlength="500" '+(typeof p[k]==='number'?'min="'+(k==='gap'?0:1)+'" max="'+({rounds:20,size:50,minutes:180,gap:60,window:1440})[k]+'"':'')+'></label>').join('')+'</div><output class="seasonLive"></output>'+
+  frame((shared?'Shared':'This device')+' / '+p.region+' / '+(i==null?'New plan':'Edit plan'),'<form><div class="planGrid">'+Object.entries(fields).map(([k,l])=>'<label>'+l+'<input name="'+k+'" type="'+({city:'text',venue:'text',date:'date',start:'time'}[k]||'number')+'" value="'+esc(p[k])+'" '+(k==='venue'?'':'required')+' maxlength="500" '+(typeof p[k]==='number'?'min="'+(k==='gap'?0:1)+'" max="'+({rounds:20,size:50,minutes:180,gap:60,window:1440})[k]+'"':'')+'></label>').join('')+'</div><output class="seasonLive"></output>'+
    '<div class="planGrid">'+tasks.map((t,j)=>'<label class="check"><input type="checkbox" name="task'+j+'" '+(p.done[j]?'checked':'')+'>'+t+'</label>').join('')+'</div>'+
-   '<label>Planning notes<textarea name="notes" maxlength="500">'+esc(p.notes)+'</textarea></label><div class="buttons"><button class="main" type="submit">Save plan</button><button type="button" id="exportPlan">Export</button><button type="button" id="backPlan">Cancel</button>'+(i!=null?'<button type="button" id="deletePlan">Delete</button>':'')+'</div></form>');
+   '<label>Planning notes<textarea name="notes" maxlength="500">'+esc(p.notes)+'</textarea></label><div class="buttons"><button class="main" type="submit">'+(shared?'Save for both organisers':'Save on this device')+'</button>'+(!shared?'<button type="button" id="sharePlan">Share a copy</button>':'')+'<button type="button" id="exportPlan">Export</button><button type="button" id="backPlan">Cancel</button>'+(i!=null?'<button type="button" id="deletePlan">Delete</button>':'')+'</div></form>');
   const read=()=>Object.fromEntries([['region',p.region],['notes',field('notes').value],['done',tasks.map((_,j)=>field('task'+j).checked)],...Object.keys(fields).map(k=>[k,typeof p[k]==='number'?field(k).valueAsNumber:field(k).value.trim()])]);
   const preview=()=>{
    const a=read(),count=a.rounds*a.size,total=count*a.minutes+(count-1)*a.gap,left=a.window-total;
@@ -2980,8 +3016,14 @@ function openSeason(){
    get('[role=status]').textContent='Check the city, date and format.';
   }
   get('form').onsubmit=e=>{e.preventDefault();const a=checked();if(a){const next=plans.slice();next[i??plans.length]=a;persist(next)}};
+  if(!shared)get('#sharePlan').onclick=()=>{const a=checked();if(a)sync(null,a)};
+  if(i!=null){
+   const duplicate=document.createElement('button');duplicate.type='button';duplicate.textContent='Use as template';
+   duplicate.onclick=()=>edit({...read(),date:'',done:tasks.map(()=>false),notes:''});
+   get('#exportPlan').after(duplicate);
+  }
   get('#backPlan').onclick=index;
-  if(i!=null)get('#deletePlan').onclick=()=>{if(confirm('Delete this plan from this browser?'))persist(plans.filter((_,j)=>j!==i))};
+  if(i!=null)get('#deletePlan').onclick=()=>{if(confirm(shared?'Delete this plan for both organisers?':'Delete this plan from this device?'))persist(plans.filter((_,j)=>j!==i))};
   get('#exportPlan').onclick=()=>{
    const a=checked();if(!a)return;
    const link=document.createElement('a');
@@ -2989,6 +3031,7 @@ function openSeason(){
    link.download='Showdown-'+a.region+'-'+a.date+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   };
  }
- try{loadPlans();index()}catch{frame('Planner unavailable','<p>Check local browser storage. Existing plans have been left untouched.</p>')}
+ localView();
+ if(!rehearsal&&!plans.length)sync();
  box.showModal();
 }
