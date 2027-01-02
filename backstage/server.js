@@ -137,7 +137,41 @@ async function artistAction(db,b,r){
  }
  abort(400,'Unknown action.');
 }
-async function admin(db,r,b,send){
+
+function checkedPlans(items){
+ const limits={rounds:20,size:50,minutes:180,gap:60,window:1440};
+ const keys=['region','city','venue','date','start','notes','done',...Object.keys(limits)];
+ if(!Array.isArray(items)||items.length>50)abort(422,'Use up to 50 event plans.');
+ for(const p of items){
+  if(!p||typeof p!=='object'||Object.keys(p).some(k=>!keys.includes(k))||
+   !['ACT','NSW','NT','QLD','SA','TAS','VIC','WA'].includes(p.region)||
+   !['city','venue','notes','date','start'].every(k=>typeof p[k]==='string'&&p[k].length<=500)||!p.city.trim()||
+   !/^\d{4}-\d\d-\d\d$/.test(p.date)||!Number.isFinite(Date.parse(p.date))||new Date(p.date).toISOString().slice(0,10)!==p.date||
+   !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.start)||
+   !Object.entries(limits).every(([k,max])=>Number.isInteger(p[k])&&p[k]>=(k==='gap'?0:1)&&p[k]<=max)||
+   !Array.isArray(p.done)||p.done.length!==6||p.done.some(x=>typeof x!=='boolean'))abort(422,'Check the event details and competition format.');
+ }
+ return items;
+}
+async function sharedPlans(env,hash,actor,b){
+ const save=b.action==='savePlans';
+ if(!env?.SHOWDOWN_BACKSTAGE_KEY||env.SUPABASE_URL?.replace(/\/$/,'')!==project)abort(503,'Shared plans are unavailable here.');
+ if(b.expectedOwner!==actor)abort(409,'Reopen the planner after signing in.');
+ if(save&&(!Number.isSafeInteger(b.version)||b.version<0))abort(422,'Reload plans before saving.');
+ const payload=save?checkedPlans(b.items):null;
+ const res=await fetch(project+'/rest/v1/rpc/showdown_planner_v1',{
+  method:'POST',redirect:'manual',signal:AbortSignal.timeout(7500),
+  headers:{'Content-Type':'application/json',apikey:env.SUPABASE_PUBLISHABLE_KEY,'x-showdown-backstage':env.SHOWDOWN_BACKSTAGE_KEY},
+  body:JSON.stringify({sid:hash,owner_name:actor,expected:save?b.version:null,payload})
+ });
+ if(res.status!==200)abort(503,'Could not confirm shared plans. Refresh before retrying.');
+ const data=await res.json();
+ if(data?.conflict===true)abort(409,'Someone saved a newer version. Export your edits, then reload the shared plans.');
+ if(!Number.isSafeInteger(data?.version)||data.version<0||(save&&data.version!==b.version+1))throw Error();
+ return ok({version:data.version,items:checkedPlans(data.items),actor:data.actor,changed:data.changed});
+}
+
+async function admin(db,r,b,send,env){
  if(b.action==='login')return start(db,r,b,send);
  if(b.action==='verify')return verify(db,r,b);
  if(b.action==='artistRead'||b.action==='artistSubmit'||b.action==='artistReceipt')return artistAction(db,b,r);
@@ -148,6 +182,7 @@ async function admin(db,r,b,send){
  // the actor. Keep older clients compatible when they do not send the hint.
  if(Object.hasOwn(b,'expectedOwner')&&b.expectedOwner!==actor)
   abort(409,'This tab belongs to a different owner. Sign in as the original owner or explicitly reload the saved draft.','OWNER_CHANGED');
+ if(b.action==='loadPlans'||b.action==='savePlans')return sharedPlans(env,hash,actor,b);
  if(b.action==='sessionStatus')return ok({actor});
  if(b.action==='logout'){await ps(db,'logout',hash).run();return ok({ok:true},200,{'Set-Cookie':cookie('session','',0)})}
  await initialise(db);
@@ -215,7 +250,7 @@ async function admin(db,r,b,send){
  if(!writes[0].results.length)stale();
  return ok({...await snapshot(db,actor),...(secret?{secret}:{})});
 }
-export async function handle(request,db,{send,listed,origin=site}){
+export async function handle(request,db,{send,listed,origin=site,env}){
  try{
   const u=new URL(request.url),path=u.pathname;
   if(!db)abort(503,'Backstage storage has not been connected.');
@@ -225,7 +260,7 @@ export async function handle(request,db,{send,listed,origin=site}){
   }
   if(path!=='/api/backstage'||u.origin!==origin||request.headers.get('Origin')!==origin)abort(403,'Use the official SHOWDOWN website.');
   if(request.method!=='POST')abort(405,'POST required.');
-  return await admin(db,request,await read(request),send);
+  return await admin(db,request,await read(request),send,env);
  }catch(e){
   if(e instanceof Response)return e;
   if(e instanceof Invalid)return ok({error:e.message},422);
@@ -233,7 +268,7 @@ export async function handle(request,db,{send,listed,origin=site}){
  }
 }
 export function pages({request,env}){
- return handle(request,storageFor(env),{
+ return handle(request,storageFor(env),{env,
   async listed(){
    if(env.SUPABASE_URL?.replace(/\/$/,'')!==project||!env.SUPABASE_PUBLISHABLE_KEY?.startsWith('sb_publishable_'))throw Error();
    const res=await fetch(project+'/rest/v1/showdown_events?select=slug&slug=eq.melbourne-2027&published=eq.true',
