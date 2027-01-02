@@ -93,7 +93,16 @@ try:
             assert session['httpOnly'] and session['secure'] and session['sameSite']=='Strict'
             assert abs(session['expires']-time.time()-2592000)<90
         trusted()
-        password='example local browser test only'
+        assert page.get_attribute('#passwordSetup [name=password]', 'minlength') == '10'
+        for invalid in ['abcdefghij', 'abcdefghi ', 'abcdefgh!']:
+            page.fill('[name=password]',invalid)
+            page.fill('[name=confirmation]',invalid)
+            page.click('#passwordSetup [type=submit]')
+            if len(invalid) >= 10:
+                expect(page.locator('.account-panel [role=status]')).to_contain_text('special character')
+            else:
+                assert not page.eval_on_selector('#passwordSetup [name=password]', 'e=>e.checkValidity()')
+        password='TestOnly9!'
         page.fill('[name=password]',password)
         page.fill('[name=confirmation]',password)
         page.click('#passwordSetup [type=submit]')
