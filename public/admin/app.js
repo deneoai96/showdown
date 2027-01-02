@@ -458,9 +458,10 @@ function nav(){
 function render(){
  const live=state.published;
  root.innerHTML='<div class="frame"><aside><div class="row"><div class="brand">'+crest+'<span>Backstage</span></div><div class="mobile">'+btn('logout',esc(state.actor)+' · Sign out')+'</div></div><nav aria-label="Workspace">'+nav()+'</nav><div class="end"><div class="flex mb"><b class="av">'+state.actor[0]+'</b><div><b>'+esc(state.actor)+'</b><small style="display:block">Owner</small></div></div>'+btn('logout','Sign out','full')+'</div></aside>'+
- '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
+ '<main'+(page==='home'?' class="home-main"':'')+'><header><div><b>Melbourne &nbsp; / &nbsp; 23 Jan 2027</b><div class="muted">'+(rehearsal?'Local rehearsal · no real sends':'Venue time · Melbourne')+'</div></div><button id="seasonOpen" type="button">Event planner ＋</button><div class="flex" id="savebar">'+saveControls()+'</div></header><div id="view" class="stack"></div></main></div>';
  const f={home,artists,rounds,times,publish,history:activity,studio:()=>studio($('#view'),live,{artwork,openPhoto,photoStatus})};
  f[page]();
+ $('#seasonOpen').onclick=openSeason;
  if(page==='home'&&pendingPublication)$('.hero')?.insertAdjacentHTML('afterend',
   '<section id="publicationRecoveryHome" class="card stack tight" aria-label="Publication needs checking"><p class="warn" role="status">'+esc(publicationPendingMessage())+'</p>'+btn('go','Open publisher to check','main','publish')+'</section>');
  if(matchMedia('(max-width:840px)').matches){const nav=$('nav'),b=$('nav button.selected');nav.scrollLeft=Math.max(0,b.offsetLeft-60)}
@@ -546,10 +547,13 @@ function historyRow(h){
  return h?'<div class="line"><div><b>'+esc(h.action)+'</b><small>'+esc(h.actor)+' · '+when(h.changed)+'</small></div>'+(h.released?btn('past','v'+h.revision,'',h.revision):'')+'</div>':'<p class="muted">Melbourne roster and public artist links imported.</p>';
 }
 function activity(){
+ let person='',period='';
  const redraw=()=>{
   const query=activitySearch.trim().toLowerCase();
   const allRows=state.history||[];
   const rows=allRows.filter(h=>{
+   if(person&&h.actor!==person)return false;
+   if(period&&!(Date.parse(h.changed)>=Date.now()-Number(period)*86400000))return false;
    const haystack=JSON.stringify(h).toLowerCase();
    if(query&&!haystack.includes(query))return false;
    if(activityKind==='releases'&&!h.released)return false;
@@ -560,14 +564,19 @@ function activity(){
   $('#activityCount').textContent=rows.length+' of '+allRows.length+' changes';
   $('#activityRows').innerHTML=rows.length?rows.map(historyRow).join(''):'<p class="muted">No activity matches this filter.</p>';
  };
- $('#view').innerHTML=heading('Activity','Search by owner, artist or action, then open an earlier release to compare it with the current draft.')+
- '<section class="card stack tight"><h2>Private draft recovery</h2><p>Keep a secure copy of your applied draft or compare an earlier downloaded copy with this tab. Nothing is saved or published until you choose to do so.</p>'+
+ $('#view').innerHTML=heading('Activity','Find an edit or compare a previous release with the draft.')+
+ '<section class="card stack tight"><h2>Private draft recovery</h2><p>Download a backup or compare a saved file before restoring it.</p>'+
  '<div class="buttons">'+btn('backup','Download my draft')+btn('recoverBackup','Recover from draft file','main')+'</div></section>'+
  '<div class="card stack tight"><div class="flex"><label class="grow">Search activity<input id="activitySearch" type="search" value="'+esc(activitySearch)+'" aria-label="Search activity" placeholder="Owner, artist or action"></label>'+
  '<label>Show<select id="activityKind" aria-label="Filter activity type"><option value="">All changes</option><option value="releases">Public releases</option><option value="draft">Draft changes</option><option value="access">Access events</option></select></label></div>'+
  '<div class="row"><span id="activityCount" class="eyebrow"></span><button type="button" data-act="clearActivity" class="mini">Clear filters</button></div>'+
  '<div id="activityRows"></div><div class="line"><b>Original Melbourne lineup</b>'+btn('past','v'+state.initialRevision,'',state.initialRevision)+'</div></div>';
  $('#activityKind').value=activityKind;
+ const log=$('#activityRows').parentElement;
+ log.after($('#view section.card'));
+ log.querySelector('.flex').insertAdjacentHTML('beforeend','<label>Edited by'+select('person',Object.fromEntries([['','Everyone'],...[...new Set(state.history.map(h=>h.actor).filter(Boolean))].map(n=>[n,n])]),'')+'</label><label>Period'+select('period',{'':'All recent activity',day:'Last 24 hours',week:'Last week'},'')+'</label>');
+ $('[name=person]').onchange=e=>{person=e.target.value;redraw()};
+ $('[name=period]').onchange=e=>{period=({day:1,week:7})[e.target.value]||'';redraw()};
  $('#activitySearch').oninput=e=>{activitySearch=e.target.value;redraw()};
  $('#activityKind').onchange=e=>{activityKind=e.target.value;redraw()};
  redraw();
@@ -576,11 +585,13 @@ function activity(){
 }
 const byId=id=>d.artists.find(a=>a.id===id);
 function artists(){
- $('#view').innerHTML=heading('Artists','25 confirmed competitors. Edit a card or create a private artist review link.','<div class="buttons">'+btn('portraitBatch','Import portraits')+btn('paste','Bulk update')+'</div>')+
+ $('#view').innerHTML=heading('Artists','Open a profile to edit it, check a reply or send a review link.','<div class="buttons">'+btn('portraitBatch','Import portraits')+btn('paste','Bulk update')+'</div>')+
  '<div class="card stack tight"><label>Find an artist<input id="find" type="search" value="'+esc(search)+'" placeholder="Name, city, sound or profile" aria-controls="roster"></label>'+
  '<div class="buttons"><label class="grow">Owner'+select('ownerQueue',ownerQueues,ownerQueue,'aria-controls="roster"')+'</label><label class="grow">Status'+select('filter',reviewQueues,filter,'aria-controls="roster"')+'</label></div>'+
  '<div class="row"><span id="rosterCount" class="eyebrow" role="status"></span>'+btn('clearArtists','Clear filters','mini')+'</div><div id="roster"></div></div>';
  $('#find').oninput=e=>{search=e.target.value;roster()};
+ $('#find').parentElement.insertAdjacentHTML('beforebegin','<div class="quick">'+Object.entries({reply:'Replies',missingPhoto:'No photo',pendingPhoto:'Check photo',missingBio:'No bio',missingInstagram:'No Instagram',publicOnlyInstagram:'Live IG only'}).map(([k,l])=>'<button data-queue="'+k+'"><b>'+d.artists.filter(a=>queueMatches(a,k)).length+'</b>'+l+'</button>').join('')+'</div>');
+ all('.quick button').forEach(b=>b.onclick=()=>{filter=filter===b.dataset.queue?'':b.dataset.queue;search=ownerQueue='';artists();$('.quick [data-queue="'+b.dataset.queue+'"]').focus()});
  $('[name=ownerQueue]').onchange=e=>{ownerQueue=e.target.value;roster()};
  $('[name=filter]').onchange=e=>{filter=e.target.value;roster()};roster();
 }
@@ -590,10 +601,11 @@ function queuedArtists(){
 }
 function roster(){
  const list=queuedArtists();
+ all('.quick button').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.dataset.queue)));
  $('#rosterCount').textContent=list.length+' of '+d.artists.length+' artists';
  $('#roster').innerHTML=list.length?list.map(a=>{
   const content=profileContent(a,state.published);
-  return '<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar" aria-hidden="true"></span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small><small>Portrait: '+esc(content.photo.label)+'</small><small>Bio: '+esc(content.bio.label)+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Profile approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>';
+  return '<button class="item" data-act="edit" data-val="'+a.id+'"><span class="avatar" aria-hidden="true">'+esc(a.name.slice(0,2).toUpperCase())+'</span><div class="who"><b>'+esc(a.name)+'</b><small>'+esc([a.city,a.genres,a.owner||'Unassigned'].filter(Boolean).join(' · '))+'</small><small class="social">'+esc([a.instagram?'@'+a.instagram.replace(/^.*instagram[.]com[/]/i,'').split(/[/?#]/)[0]:'No Instagram',a.round?'Round '+a.round:''].filter(Boolean).join(' · '))+'</small><small>Portrait: '+esc(content.photo.label)+'</small><small>Bio: '+esc(content.bio.label)+'</small></div><span class="pill '+(signalled(a)||!a.nameOK?'warn':a.profileOK?'accent':'')+'">'+(signalled(a)?'New reply':!a.nameOK?'Check name':inviteFor(a)?'Link open':a.profileOK?'Profile approved':'Needs profile review')+'</span><span><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></span></button>';
  }).join(''):'<p class="muted">No artists match this queue. Change or clear the filters.</p>';
 }
 // Use roster order even when approving the current card removes it from the filter.
@@ -1034,8 +1046,11 @@ function slotCard(a,i,group){
 }
 function rounds(){
  const free=d.artists.filter(a=>!a.round);
- $('#view').innerHTML=heading('Round builder','Use the crew’s confirmed groups. Tap a name or drag a DJ into a round. Review any change to set times before applying it.')+
- '<div class="card" data-group="0"><div class="row mb"><h3>Unassigned · '+free.length+'</h3>'+jump('times','Set times <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg>')+'</div><div class="pool">'+
+ $('#view').innerHTML=heading('Round builder','Tap a DJ to place them, or drag them into a round.')+
+ '<div class="roundRail">'+[1,2,3,4,5].map(i=>{
+  const n=d.artists.filter(a=>a.round===i).length;
+  return '<button data-locate="'+i+'">R'+i+'<span class="seats">'+Array.from({length:5},(_,j)=>'<i class="'+(j<n?'taken':'')+'"></i>').join('')+'</span><small>'+(n===5?'Full':(5-n)+' open')+'</small></button>';
+ }).join('')+'</div><div class="card" data-group="0"><div class="row mb"><h3>Unassigned · '+free.length+'</h3>'+jump('times','Set times <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg>')+'</div><div class="pool">'+
  (free.map(a=>btn('place',esc(a.name),'',a.id,'draggable="'+(!a.locked)+'" data-dj="'+a.id+'"'+(a.locked?' disabled':''))).join('')||'<span class="accent">All DJs assigned</span>')+'</div></div>'+
  '<div class="slots">'+[1,2,3,4,5].map(i=>{
   const list=d.artists.filter(a=>a.round===i);
@@ -1043,6 +1058,18 @@ function rounds(){
    list.map(slotCard).join('')+
    (list.length<5?btn('pick','+ Assign','',i):'')+'</section>';
  }).join('')+'</div><p class="muted">Arrows swap positions and set times. Locks protect fixed slots. Guests see alphabetical groups until set times are published.</p>';
+ all('[data-locate]').forEach(b=>b.onclick=()=>{
+  const group=$('section[data-group="'+b.dataset.locate+'"]');
+  group.tabIndex=-1;group.focus({preventScroll:true});group.scrollIntoView({block:'center'});
+ });
+ if(free.length){
+  $('.pool').insertAdjacentHTML('beforebegin','<input class="mb" type="search" id="findFree" aria-label="Find unassigned DJ" placeholder="Find an unassigned DJ"><p id="poolMatch" role="status"></p>');
+  $('#findFree').oninput=e=>{
+   const q=e.target.value.toLowerCase().trim();
+   all('.pool button').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(q));
+   $('#poolMatch').textContent=$('.pool button:not([hidden])')?'':'No matching DJ';
+  };
+ }
  let dragging=null;
  const format='application/x-showdown-artist';
  all('[data-dj]').forEach(el=>{
@@ -1154,6 +1181,13 @@ function stats(){
  budget.textContent=timingErrors.length?'Check timing inputs':left<0?-left+' min over':left+' min spare';
  budget.className=timingErrors.length||left<0?'warn':'accent';
  $('#scheduleSets').textContent=d.artists.filter(validSet).length+' / 25';
+ const map=$('#runMap');
+ if(map){
+  const sets=d.artists.filter(validSet).sort((a,b)=>a.start-b.start);
+  const parts=[['Sets',25*d.length],['Changeovers',20*d.change],['Resets',5*d.reset],['Opening & awards',d.welcome+d.awards]];
+  map.innerHTML=(timingErrors.length?'':'<div class="parts">'+parts.map(([label,m])=>'<div><b>'+m+' min</b><small>'+label+'</small></div>').join('')+'</div>')+
+   (sets.length?'<div class="row"><small>5 pm</small><small>9.30 pm</small><small>2 am</small></div><div class="runTrack">'+sets.map(a=>'<i style="left:'+a.start/5.4+'%;width:'+(a.end-a.start)/5.4+'%" title="'+esc(a.name)+'"></i>').join('')+'</div>':'');
+ }
  const details=$('#scheduleErrors'),ready=$('#scheduleReady'),status=$('#scheduleStatus');
  details.hidden=!errors.length;ready.hidden=!!errors.length;
  $('#scheduleErrorCount').textContent=errors.length+' timing or approval checks · review before publishing';
@@ -1182,7 +1216,7 @@ function times(){
  const allocated=d.artists.filter(a=>a.round);
  $('#view').innerHTML=heading('Set times','Saturday 23 January 5 pm to Sunday 24 January 2 am, Melbourne time. Enter minutes below.',jump('rounds','Edit groups'))+
  '<div class="card stack"><div class="timings">'+Object.entries(knobs).map(([k,[lo,hi]])=>input(knobNames[k],k,d[k],'type="number" data-knob min="'+lo+'" max="'+hi+'"')).join('')+'</div><div id="budget"><div class="row"><div><span class="eyebrow" id="scheduleBudgetLabel"></span><h2 id="scheduleBudgetValue"></h2></div><div><span class="eyebrow">Sets entered</span><h2 id="scheduleSets"></h2></div>'+btn('arrange','Fit unlocked sets','main')+'</div>'+
- '<p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p></div>'+
+ '<div id="runMap"></div><p class="muted mt">25 performances, 20 changes and five resets including final checks. The estimate excludes custom lengths and locked delays.</p></div>'+
  '<div id="checks"><details id="scheduleErrors" class="errors" hidden><summary id="scheduleErrorCount"></summary><ul id="scheduleErrorList" class="mt timing-check-list"></ul></details><p id="scheduleStatus" class="sr-schedule" role="status" aria-live="polite" aria-atomic="true"></p><p id="scheduleReady" class="accent" hidden></p></div></div>'+
  (!allocated.length?'<div class="card"><h3>Waiting for round groups</h3><p class="muted mt">Assign the 25 DJs before fitting their sets. You can test the time budget above now.</p></div>':'')+
  [1,2,3,4,5].map(i=>{
@@ -1195,6 +1229,13 @@ function times(){
    btn('scheduleReview','Review set checks','','','aria-label="Review set checks for '+esc(a.name)+'"')+'</div></div>').join('')+'</div>';
  }).join('')+
  '<div class="buttons">'+btn('sheet','Review private running sheet')+jump('publish','Go to publisher')+'</div>';
+ if(allocated.length){
+  $('#checks').insertAdjacentHTML('afterend','<label>Jump to set'+select('locateSet',Object.fromEntries([['','Choose a DJ'],...allocated.map(a=>[a.id,'R'+a.round+' · '+a.name+(a.locked?' · Locked':'')])]),'')+'</label>');
+  $('[name=locateSet]').onchange=e=>{
+   const row=all('[data-set]').find(r=>r.dataset.set===e.target.value);if(!row)return;
+   row.tabIndex=-1;(row.querySelector('input:not(:disabled)')||row).focus();row.scrollIntoView({block:'center'});e.target.value='';
+  };
+ }
  all('[data-knob]').forEach(el=>el.oninput=()=>{d[el.name]=el.valueAsNumber;scheduleChanged()});
  all('[data-set]').forEach(row=>{
   const a=byId(row.dataset.set);
@@ -1349,12 +1390,13 @@ function reviewLinks(plan,final=false){
  if(!plan.rows.length)return '';
  if(plan.withdrawal)return '<p class="warn">Withdrawing the lineup hides all '+plan.removed+' public artist links.</p>';
  const counts=[plan.removed+' removed',plan.replaced+' replaced',plan.added+' added'].join(' \u00b7 ');
- const rows=plan.rows.map(({field,from,to,name,previous})=>
+ const rows=plan.rows.map(({id,field,from,to,name,previous})=>
   '<li class="tile link-change"><h3>'+esc(name)+'</h3>'+
   (previous&&previous!==name?'<small>Currently listed as '+esc(previous)+'</small>':'')+
   '<p><b>'+esc(labels[field])+'</b> \u00b7 '+(!to?'Removed':from?'Replaced':'Added')+'</p>'+
-  '<div class="bulk-diff"><span><small>Public now</small><bdi>'+esc(from||'No link')+'</bdi></span>'+
-  '<span><small>After release</small><bdi>'+esc(to||'No link')+'</bdi></span></div></li>'
+  '<div class="bulk-diff"><span><small>Public now</small><bdi>'+esc(from||'Currently blank')+'</bdi></span>'+
+  '<span><small>After release</small><bdi>'+esc(to||'Will disappear from the public profile')+'</bdi></span></div>'+
+  (!to&&!final&&byId(id)?'<div class="row"><small>'+(!byId(id)[field]?'The draft has no link.':!byId(id).profileOK?'The profile needs approval.':'This release excludes the link.')+'</small>'+btn('edit','Check profile','mini',id)+'</div>':'')+'</li>'
  ).join('');
  const title='<b class="'+(plan.confirm?'warn':'accent')+'">Artist links</b> <span>'+counts+'</span>';
  const list='<ul class="bulk-list link-list">'+rows+'</ul>';
@@ -1514,6 +1556,7 @@ function publicationCheck(){
  let next;try{next=release(sanitise(d),stage,state.published.revision+1,Date.now(),selection())}catch(e){clearPreview();out.textContent=e.message;return}
  const changes=diff(next,state.published);
  out.innerHTML='<div class="row"><b>'+changes.length+' changes to review</b>'+(dirty?btn('save','Save draft first','main'):changes.length?btn('confirmRelease',stage==='hidden'?'Withdraw lineup':'Review release',stage==='hidden'?'danger':'main'):'<span class="pill">Up to date</span>')+'</div>'+
+ '<div class="parts">'+Object.entries({instagram:'Instagram',soundcloud:'SoundCloud',photo:'Photos',bio:'Bios'}).map(([field,label])=>'<div><small>'+label+'</small><b>'+state.published.artists.filter(a=>a[field]).length+' → '+next.artists.filter(a=>a[field]).length+'</b></div>').join('')+'</div><small>Public now → after publishing</small>'+
  withheldReview(withheldProfiles(d,stage))+
  reviewLinks(linkReview(state.published,next))+
  reviewProfilesForRelease(profileReview(state.published,next))+
@@ -2861,3 +2904,91 @@ async function start(){
  await openOwnerWorkspace();
 }
 start();
+
+
+// Planning records are deliberately separate from the Melbourne draft and release API.
+function openSeason(){
+ const zones={VIC:'Melbourne',NSW:'Sydney',QLD:'Brisbane',WA:'Perth',SA:'Adelaide',TAS:'Hobart',ACT:'Sydney',NT:'Darwin'};
+ const tasks=['Venue booked','Entries open','Lineup confirmed','Photos cleared','Rounds drawn','Times confirmed'];
+ const key='showdown.season.v1'+(rehearsal?'.practice':'');
+ const box=document.createElement('dialog');
+ box.className='season';
+ box.setAttribute('aria-label','Event planner');
+ root.append(box);
+ box.onclose=()=>box.remove();
+ const get=q=>box.querySelector(q);
+ const field=k=>get('[name="'+k+'"]');
+ const valid=p=>p&&Object.hasOwn(zones,p.region)&&typeof p.region==='string'&&
+ ['city','venue','date','start','notes'].every(k=>typeof p[k]==='string'&&p[k].length<=500)&&p.city.trim()&&
+ /^\d{4}-\d\d-\d\d$/.test(p.date)&&Number.isFinite(Date.parse(p.date))&&new Date(p.date).toISOString().slice(0,10)===p.date&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.start)&&
+ ['rounds','size','minutes','gap','window'].every(k=>Number.isInteger(p[k])&&p[k]>=(k==='gap'?0:1)&&p[k]<=({rounds:20,size:50,minutes:180,gap:60,window:1440})[k])&&
+ Array.isArray(p.done)&&p.done.length===tasks.length&&p.done.every(v=>typeof v==='boolean');
+ let plans=[],snapshot;
+ function loadPlans(){
+  snapshot=localStorage.getItem(key);
+  plans=JSON.parse(snapshot||'[]');
+  if(!Array.isArray(plans)||!plans.every(valid))throw Error();
+ }
+ function persist(next){
+  try{
+   if(localStorage.getItem(key)!==snapshot)throw Error();
+   const value=JSON.stringify(next);
+   localStorage.setItem(key,value);
+   plans=next;snapshot=value;index();
+  }catch{get('[role=status]').textContent='Couldn’t save. Check browser storage or reopen the planner to see changes from another tab.'}
+ }
+ function frame(title,html){
+  box.innerHTML='<div class="row"><span class="eyebrow">SHOWDOWN / Australia</span><button type="button" id="leavePlan">Close</button></div><h2>'+title+'</h2>'+html+'<p role="status"></p>';
+  get('#leavePlan').onclick=()=>box.close();
+  box.scrollTop=0;
+ }
+ function index(){
+  const sorted=plans.map((p,i)=>({p,i})).sort((a,b)=>a.p.date.localeCompare(b.p.date));
+  frame('Event planner','<div class="seasonLive"><b>Melbourne · VIC</b><span>23 Jan 2027 · Current workspace</span></div>'+
+   '<p>Plans stay in this browser. Export a plan to share it with another organiser. Only Melbourne can publish.</p>'+
+   (plans.length?'<div class="parts"><div><small>Regions planned</small><b>'+new Set(plans.map(p=>p.region)).size+'</b></div><div><small>DJ slots</small><b>'+plans.reduce((n,p)=>n+p.rounds*p.size,0)+'</b></div><div><small>Venues booked</small><b>'+plans.filter(p=>p.done[0]).length+'</b></div><div><small>Lineups ready</small><b>'+plans.filter(p=>p.done[2]).length+'</b></div></div>':'')+'<div class="regions">'+Object.keys(zones).map(z=>'<button data-region="'+z+'">'+z+' ＋</button>').join('')+'</div>'+
+   '<div class="row"><b>Plans · '+plans.length+'</b><button id="bring">Import plan</button><input hidden type="file" accept=".json" id="planFile"></div>'+
+   (sorted.map(({p,i})=>'<button class="eventRow" data-plan="'+i+'"><span><b>'+esc(p.city)+' · '+p.region+'</b><small>'+esc(p.date)+' · '+esc(p.venue||'Venue undecided')+'</small><small>'+p.rounds+' × '+p.size+' DJs · '+(tasks.find((_,j)=>!p.done[j])?'Next check — '+tasks.find((_,j)=>!p.done[j]):'All checks complete')+'</small></span><span>'+p.done.filter(Boolean).length+'/6 ›</span></button>').join('')||'<p>Choose a state or territory to start a plan.</p>'));
+  box.querySelectorAll('[data-region]').forEach(b=>b.onclick=()=>edit({region:b.dataset.region,city:'',venue:'',date:'',start:'17:00',rounds:5,size:5,minutes:15,gap:3,window:540,notes:'',done:tasks.map(()=>false)}));
+  box.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>edit(plans[b.dataset.plan],Number(b.dataset.plan)));
+  get('#bring').onclick=()=>(get('#planFile').value='',get('#planFile').click());
+  get('#planFile').onchange=async e=>{
+   try{
+    const file=e.target.files[0];if(!file)return;
+    if(file.size>20000)throw Error();
+    const p=JSON.parse(await file.text());
+    if(!valid(p))throw Error();
+    if(e.target.isConnected)edit(p);
+   }catch{get('[role=status]').textContent='Select a valid SHOWDOWN plan (.json).'}
+  };
+ }
+ function edit(p,i){
+  const fields={city:'City',venue:'Venue',date:'Event date',start:'First set',rounds:'Rounds',size:'DJs per round',minutes:'Set (min)',gap:'Between sets (min)',window:'Available (min)'};
+  frame(p.region+' / '+(i==null?'New plan':'Edit plan'),'<form><div class="planGrid">'+Object.entries(fields).map(([k,l])=>'<label>'+l+'<input name="'+k+'" type="'+({city:'text',venue:'text',date:'date',start:'time'}[k]||'number')+'" value="'+esc(p[k])+'" '+(k==='venue'?'':'required')+' maxlength="500" '+(typeof p[k]==='number'?'min="'+(k==='gap'?0:1)+'" max="'+({rounds:20,size:50,minutes:180,gap:60,window:1440})[k]+'"':'')+'></label>').join('')+'</div><output class="seasonLive"></output>'+
+   '<div class="planGrid">'+tasks.map((t,j)=>'<label class="check"><input type="checkbox" name="task'+j+'" '+(p.done[j]?'checked':'')+'>'+t+'</label>').join('')+'</div>'+
+   '<label>Planning notes<textarea name="notes" maxlength="500">'+esc(p.notes)+'</textarea></label><div class="buttons"><button class="main" type="submit">Save plan</button><button type="button" id="exportPlan">Export</button><button type="button" id="backPlan">Cancel</button>'+(i!=null?'<button type="button" id="deletePlan">Delete</button>':'')+'</div></form>');
+  const read=()=>Object.fromEntries([['region',p.region],['notes',field('notes').value],['done',tasks.map((_,j)=>field('task'+j).checked)],...Object.keys(fields).map(k=>[k,typeof p[k]==='number'?field(k).valueAsNumber:field(k).value.trim()])]);
+  const preview=()=>{
+   const a=read(),count=a.rounds*a.size,total=count*a.minutes+(count-1)*a.gap,left=a.window-total;
+   const end=field('start').valueAsNumber/60000+total;
+   get('output').textContent=Number.isFinite(end+left)&&end<300000&&count>0&&total>0?count+' DJs · '+total+' min · '+Math.abs(left)+' min '+(left<0?'over':'spare')+' · Finish '+new Date(end*60000).toISOString().slice(11,16)+(end>=1440?' (+'+Math.floor(end/1440)+'d)':'')+' · '+zones[p.region]+' time. Allow extra time for breaks and awards.':'Check the time and format.';
+  };
+  get('form').oninput=preview;preview();
+  function checked(){
+   if(!get('form').reportValidity())return;
+   const a=read();if(valid(a))return a;
+   get('[role=status]').textContent='Check the city, date and format.';
+  }
+  get('form').onsubmit=e=>{e.preventDefault();const a=checked();if(a){const next=plans.slice();next[i??plans.length]=a;persist(next)}};
+  get('#backPlan').onclick=index;
+  if(i!=null)get('#deletePlan').onclick=()=>{if(confirm('Delete this plan from this browser?'))persist(plans.filter((_,j)=>j!==i))};
+  get('#exportPlan').onclick=()=>{
+   const a=checked();if(!a)return;
+   const link=document.createElement('a');
+   link.href=URL.createObjectURL(new Blob([JSON.stringify(a,null,2)],{type:'application/json'}));
+   link.download='Showdown-'+a.region+'-'+a.date+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  };
+ }
+ try{loadPlans();index()}catch{frame('Planner unavailable','<p>Check local browser storage. Existing plans have been left untouched.</p>')}
+ box.showModal();
+}

@@ -337,7 +337,42 @@ export function studio(container, published, controls) {
     shortcuts.append(link(release.stage === 'times' ? 'Open printable schedule' : 'Open public lineup', eventLink(release.stage)),
       link('Open venue screen', '/screen/'));
     const disclaimer = el('p','art-note','Confirm permission for promotional use and check the crop and photo credit before posting. Nothing is posted automatically.');
-    editor.append(label, header, input('Artist or round', subject), format, photos, actions, message,
+    const rail = el('div','subjectRail');
+    const counter = el('span','');
+    const previous = button('← Previous', () => move(-1));
+    const next = button('Next →', () => move(1));
+    function move(delta) {
+      const index = subject.selectedIndex + delta;
+      if (index < 0 || index >= subject.options.length) return;
+      subject.selectedIndex = index;
+      subject.dispatchEvent(new Event('change'));
+    }
+    function syncRail(){
+      previous.disabled = subject.selectedIndex <= 0;
+      next.disabled = subject.selectedIndex === subject.options.length - 1;
+      counter.textContent = (subject.selectedIndex+1)+' / '+subject.options.length;
+    }
+    subject.addEventListener('change',syncRail);
+    syncRail();
+    rail.append(previous,counter,next);
+    const finder = el('input','');
+    finder.type='search';
+    finder.placeholder='Find a DJ or round';
+    finder.setAttribute('aria-label',finder.placeholder);
+    const matches=el('div','art-actions');
+    finder.oninput=()=>{
+      const q=finder.value.trim().toLowerCase();
+      matches.replaceChildren();
+      if(!q)return;
+      for(const option of [...subject.options].filter(o=>o.text.toLowerCase().includes(q)).slice(0,5)){
+        matches.append(button(option.text,()=>{
+          move(option.index-subject.selectedIndex);
+          finder.value='';matches.replaceChildren();subject.focus();
+        }));
+      }
+      if(!matches.children.length)matches.textContent='No matching artist or round';
+    };
+    editor.append(label, header, finder, matches, input('Artist or round', subject), rail, format, photos, actions, message,
       input('Caption', caption), input('Public link', url), disclaimer, shortcuts);
     grid.append(editor, figure);
     shell.replaceChildren(grid);
